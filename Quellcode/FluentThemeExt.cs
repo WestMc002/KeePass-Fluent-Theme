@@ -44,6 +44,12 @@ namespace FluentTheme
 		private bool m_disabled;
 
 		private static string s_lastError;
+		// die letzten drei verschiedenen Fehler, neuester zuerst (gleiche Fehler werden gezählt)
+		private const int MaxErrors = 3;
+		private static readonly List<string> s_errText = new List<string>();
+		private static readonly List<int> s_errCount = new List<int>();
+		private static readonly List<string> s_errTime = new List<string>();
+		private static readonly object s_errLock = new object();
 		private static string s_toolbarInfo = string.Empty;
 
 		private readonly Dictionary<ToolStripItem, Image> m_origImages = new Dictionary<ToolStripItem, Image>();
@@ -97,8 +103,39 @@ namespace FluentTheme
 		internal static void Report(Exception ex)
 		{
 			if(ex == null) return;
-			s_lastError = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine + ex;
-			System.Diagnostics.Debug.WriteLine(s_lastError);
+			string text = ex.ToString();
+			string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+			lock(s_errLock)
+			{
+				int i = s_errText.IndexOf(text);
+				int count = 1;
+				if(i >= 0)
+				{
+					count = s_errCount[i] + 1;
+					s_errText.RemoveAt(i);
+					s_errCount.RemoveAt(i);
+					s_errTime.RemoveAt(i);
+				}
+				s_errText.Insert(0, text);
+				s_errCount.Insert(0, count);
+				s_errTime.Insert(0, now);
+				while(s_errText.Count > MaxErrors)
+				{
+					s_errText.RemoveAt(MaxErrors);
+					s_errCount.RemoveAt(MaxErrors);
+					s_errTime.RemoveAt(MaxErrors);
+				}
+				System.Text.StringBuilder sb = new System.Text.StringBuilder();
+				for(int j = 0; j < s_errText.Count; ++j)
+				{
+					if(j > 0) sb.Append(Environment.NewLine).Append(Environment.NewLine);
+					sb.Append(s_errTime[j]);
+					if(s_errCount[j] > 1) sb.Append(" (" + s_errCount[j].ToString() + "×)");
+					sb.Append(Environment.NewLine).Append(s_errText[j]);
+				}
+				s_lastError = sb.ToString();
+			}
+			System.Diagnostics.Debug.WriteLine(now + Environment.NewLine + text);
 		}
 
 		/// <summary>Update-Prüfung von KeePass (Extras › Nach Updates suchen): Versionsdatei im
@@ -705,6 +742,18 @@ namespace FluentTheme
 			m_badgeHost.Size = m_badge.Size;
 		}
 
+		private static void AddTestError()
+		{
+			try
+			{
+				string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+				throw new System.IO.FileNotFoundException("Testfehler: Die Datei \"" +
+					System.IO.Path.Combine(docs, "Beispiel.kdbx") + "\" wurde nicht gefunden (Benutzer " +
+					Environment.UserName + ", PC " + Environment.MachineName + ").");
+			}
+			catch(Exception ex) { Report(ex); }
+		}
+
 		/// <summary>Einheitliches Info-Fenster (Vorlage Monitor Dimmer).</summary>
 		private void ShowAbout()
 		{
@@ -1221,10 +1270,14 @@ namespace FluentTheme
 			ToolStripMenuItem miErr = new ToolStripMenuItem(L.T("Fehlerbericht kopieren"));
 			miErr.Click += delegate
 			{
+				// Mit gedrückter Umschalttaste: Testfehler mit Beispielpfad, um das Fenster und das
+				// Kürzen auszuprobieren
+				if((Control.ModifierKeys & Keys.Shift) == Keys.Shift) AddTestError();
 				string rep = ((s_lastError ?? string.Empty) + Environment.NewLine + s_toolbarInfo +
 					Environment.NewLine + MenuStyler.MoveInfo).Trim();
 				if(rep.Length == 0) return;
-				Clipboard.SetText(rep);
+				// Erst anzeigen, dann kopieren: Pfade und Namen sind standardmäßig gekürzt
+				if(!ReportDialog.ShowFor(m_host.MainWindow, m_p, rep)) return;
 				MessageBox.Show(m_host.MainWindow, L.T("Der Fehlerbericht wurde in die Zwischenablage kopiert."),
 					"Fluent Theme", MessageBoxButtons.OK, MessageBoxIcon.Information);
 			};
@@ -1278,7 +1331,7 @@ namespace FluentTheme
 				miIcons.Checked = this.ModernIcons;
 				miVersion.Checked = this.ShowVersion;
 				miErr.Enabled = (!string.IsNullOrEmpty(s_lastError) || (s_toolbarInfo.Length > 0) ||
-					(MenuStyler.MoveInfo.Length > 0));
+					(MenuStyler.MoveInfo.Length > 0) || ((Control.ModifierKeys & Keys.Shift) == Keys.Shift));
 			};
 
 			return root;

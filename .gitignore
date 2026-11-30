@@ -21,3 +21,6 @@ KeePass.config*.xml
 # Windows
 Thumbs.db
 desktop.ini
+
+# Arbeitsanweisungen für Claude (private Pfade)
+CLAUDE.md

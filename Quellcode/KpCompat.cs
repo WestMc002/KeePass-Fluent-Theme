@@ -285,13 +285,50 @@ namespace FluentTheme
 				dlg.Filter = L.T("Alle Dateien (*.*)|*.*");
 				dlg.OverwritePrompt = true;
 				if(dlg.ShowDialog(owner) != DialogResult.OK) return;
-				try { File.WriteAllBytes(dlg.FileName, pb.ReadData()); }
+				try { WriteAtomic(dlg.FileName, pb); }
 				catch(Exception ex)
 				{
 					// Technische Details nur in den Fehlerbericht, nicht in die Meldung
 					FluentThemeExt.Report(ex);
 					MessageBox.Show(owner, L.T("Der Anhang konnte nicht gespeichert werden. Bitte prüfen, ob der Ordner beschreibbar ist und die Datei nicht gerade geöffnet ist."),
 						"Fluent Theme", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				}
+			}
+		}
+
+		/// <summary>Anhang erst vollständig in eine Hilfsdatei im Zielordner schreiben und das Ziel
+		/// danach in einem Schritt ersetzen: Bei einem Fehler bleibt eine vorhandene Datei unverändert.
+		/// Der entschlüsselte Inhalt wird danach im Speicher überschrieben.</summary>
+		private static void WriteAtomic(string dst, ProtectedBinary pb)
+		{
+			string full = Path.GetFullPath(dst);
+			string dir = Path.GetDirectoryName(full);
+			// neutraler Name, damit der Dateiname nicht doppelt im Ordner auftaucht
+			string tmp = Path.Combine(dir, "~FluentTheme-" + Guid.NewGuid().ToString("N") + ".tmp");
+			byte[] data = null;
+			bool moved = false;
+			try
+			{
+				data = pb.ReadData();
+				using(FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+					4096, FileOptions.WriteThrough))
+				{
+					fs.Write(data, 0, data.Length);
+					fs.Flush(true);
+				}
+				if(new FileInfo(tmp).Length != data.Length)
+					throw new IOException("Hilfsdatei unvollständig geschrieben.");
+				if(File.Exists(full)) File.Replace(tmp, full, null, true);
+				else File.Move(tmp, full);
+				moved = true;
+			}
+			finally
+			{
+				if(data != null) Array.Clear(data, 0, data.Length);
+				if(!moved)
+				{
+					try { if(File.Exists(tmp)) File.Delete(tmp); }
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
 				}
 			}
 		}

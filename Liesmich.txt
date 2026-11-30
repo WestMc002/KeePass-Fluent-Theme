@@ -99,7 +99,8 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
   Fenster, die danach geöffnet werden)
 - Moderne Symbole in der Symbolleiste
 - Version in der Statusleiste (ein- oder ausblenden)
-- Fehlerbericht kopieren (nur bei Problemen)
+- Fehlerbericht kopieren (nur bei Problemen; zeigt den Bericht vorher an,
+  Pfade, Benutzer- und Datenbanknamen sind standardmäßig gekürzt)
 - Fluent-Design ausschalten (KeePass-Standard; gilt nach einem Neustart
   von KeePass, danach steht im Menü nur noch "Fluent-Design einschalten")
 - Info über Fluent Theme

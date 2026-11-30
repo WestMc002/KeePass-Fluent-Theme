@@ -98,7 +98,8 @@ All settings are in the menu Tools > Fluent Design:
   windows opened afterwards)
 - Modern toolbar icons
 - Version in the status bar (show or hide)
-- Copy error report (only in case of problems)
+- Copy error report (only in case of problems; shows the report first,
+  paths, user and database names are shortened by default)
 - Turn off Fluent design (KeePass default; takes effect after restarting
   KeePass, afterwards the menu only offers "Turn on Fluent design")
 - About Fluent Theme

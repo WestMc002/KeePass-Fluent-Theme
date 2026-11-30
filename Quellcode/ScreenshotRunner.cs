@@ -202,6 +202,10 @@ namespace FluentTheme
 				// Maus vor jeder Aufnahme aus dem Bereich: sonst ist z. B. das X des Fensters
 				// hervorgehoben (Hover), wenn die Maus zufällig darüber stand
 				MouseAwayFrom(m_area, Screen.FromHandle(h));
+				// Das Verschieben allein reichte nicht immer (X blieb leicht hervorgehoben): Windows
+				// zusätzlich melden, dass die Maus den Fensterrahmen verlassen hat
+				SendMessage(h, WM_NCMOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
+				SendMessage(h, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
 				if(m_backdrop == null) m_backdrop = new Backdrop();
 				m_backdrop.BackColor = Color.Black;
 				m_backdrop.Bounds = m_area;
@@ -403,11 +407,14 @@ namespace FluentTheme
 			Point[] corners = new Point[] {
 				new Point(b.Right - 2, b.Bottom - 2), new Point(b.Left + 1, b.Bottom - 2),
 				new Point(b.Right - 2, b.Top + 1), new Point(b.Left + 1, b.Top + 1) };
+			Point to = corners[0];
 			foreach(Point pt in corners)
 			{
-				if(!area.Contains(pt)) { Cursor.Position = pt; return; }
+				if(!area.Contains(pt)) { to = pt; break; }
 			}
-			Cursor.Position = corners[0];
+			// zweimal setzen, damit Windows eine echte Bewegung außerhalb des Fensters sieht
+			Cursor.Position = new Point(to.X + ((to.X > b.Left + 1) ? -1 : 1), to.Y);
+			Cursor.Position = to;
 		}
 
 		private void MouseAway()
@@ -727,6 +734,12 @@ namespace FluentTheme
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr WindowFromPoint(POINT pt);
+
+		private const int WM_NCMOUSELEAVE = 0x02A2;
+		private const int WM_MOUSELEAVE = 0x02A3;
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
