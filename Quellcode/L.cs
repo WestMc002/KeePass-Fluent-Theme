@@ -18,14 +18,30 @@ namespace FluentTheme
 	internal static class L
 	{
 		private static bool s_en;
+		private static bool s_kpGerman;
+
+		/// <summary>KeePass selbst läuft auf Deutsch (für „Automatisch (Deutsch)“ im Menü).</summary>
+		public static bool KeePassGerman
+		{
+			get { return s_kpGerman; }
+		}
 
 		public static bool English
 		{
 			get { return s_en; }
 		}
 
-		/// <summary>Sprache von KeePass ermitteln (KeePass.Program.Translation.Properties.Iso6391Code).
-		/// Ohne Sprachdatei ist KeePass englisch („en“).</summary>
+		/// <summary>Sprache festlegen. setting: „de“ oder „en“ fest, sonst automatisch nach der Sprache
+		/// von KeePass (KeePass.Program.Translation.Properties.Iso6391Code; ohne Sprachdatei ist KeePass
+		/// englisch, „en“). Abweichung von der globalen Vorgabe (Windows-Anzeigesprache): Das Plugin ist
+		/// Gast in KeePass und soll nicht in einer anderen Sprache erscheinen als KeePass selbst.</summary>
+		public static void Init(string setting)
+		{
+			Init();
+			if(string.Equals(setting, "de", StringComparison.OrdinalIgnoreCase)) s_en = false;
+			else if(string.Equals(setting, "en", StringComparison.OrdinalIgnoreCase)) s_en = true;
+		}
+
 		public static void Init()
 		{
 			try
@@ -36,11 +52,13 @@ namespace FluentTheme
 				string code = ((props != null) ? (Get(props.GetType(), props, "Iso6391Code") as string) : null);
 				if(code == null) code = string.Empty;
 				s_en = !code.StartsWith("de", StringComparison.OrdinalIgnoreCase);
+				s_kpGerman = !s_en;
 			}
 			catch(Exception ex)
 			{
 				FluentThemeExt.Report(ex);
 				s_en = false;
+				s_kpGerman = true;
 			}
 		}
 
@@ -128,6 +146,13 @@ namespace FluentTheme
 			{ "Der Bericht ließ sich nicht kürzen. Ohne Haken wird er vollständig angezeigt.",
 				"The report could not be shortened. Clear the check box to show it in full." },
 			{ "Kopieren", "Copy" },
+			{ "Sprache", "Language" },
+			{ "Automatisch (Deutsch)", "Automatic (German)" },
+			{ "Automatisch (Englisch)", "Automatic (English)" },
+			{ "Die neue Sprache gilt nach einem Neustart von KeePass.",
+				"The new language applies after restarting KeePass." },
+			{ "Inzwischen gibt es dort schon eine Datei mit diesem Namen. Ersetzen?",
+				"A file with this name has been created there in the meantime. Replace it?" },
 			{ "Der Fehlerbericht wurde in die Zwischenablage kopiert.", "The error report has been copied to the clipboard." },
 			{ "Info über Fluent Theme …", "About Fluent Theme …" },
 			{ "Fluent-Design einschalten", "Turn on Fluent design" },

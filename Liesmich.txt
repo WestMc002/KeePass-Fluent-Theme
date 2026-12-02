@@ -63,7 +63,9 @@ Funktionen
   - Text markieren und einzeln kopieren (Strg+C oder Rechtsklick):
     im Titel, in den Notizen, beim Benutzernamen und in den weiteren Feldern
     (nicht bei Passwörtern und geschützten Feldern)
-  - Anhänge per Klick öffnen oder speichern
+  - Anhänge per Klick öffnen oder speichern (beim Speichern entsteht kurz eine
+    Hilfsdatei im Zielordner; bleibt sie nach einem Absturz liegen, entfernt
+    der nächste Start sie, vorgemerkt unter %LOCALAPPDATA%\KeePass Fluent Theme)
   - Erstellt / Geändert / Läuft ab
   - auf Wunsch weitere Eigenschaften: zuletzt verwendet, Anzahl der
     Verwendungen, Versionen im Verlauf, UUID (kopierbar) und die Notizen
@@ -99,6 +101,8 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
   Fenster, die danach geöffnet werden)
 - Moderne Symbole in der Symbolleiste
 - Version in der Statusleiste (ein- oder ausblenden)
+- Sprache: Automatisch, Deutsch oder English (gilt nach einem Neustart
+  von KeePass)
 - Fehlerbericht kopieren (nur bei Problemen; zeigt den Bericht vorher an,
   Pfade, Benutzer- und Datenbanknamen sind standardmäßig gekürzt)
 - Fluent-Design ausschalten (KeePass-Standard; gilt nach einem Neustart
@@ -111,8 +115,10 @@ Die Einstellungen speichert KeePass in seiner Konfigurationsdatei
 
 Hinweise
 --------
-- Sprache: Das Plugin folgt der Sprache von KeePass. Ist KeePass auf
-  Deutsch eingestellt, erscheint es auf Deutsch, sonst auf Englisch.
+- Sprache: Mit "Automatisch" folgt das Plugin der Sprache von KeePass.
+  Ist KeePass auf Deutsch eingestellt, erscheint es auf Deutsch, sonst
+  auf Englisch. Unter Extras > Fluent-Design > Sprache lässt sich
+  Deutsch oder English auch fest einstellen.
 - Das Plugin ändert keine Daten in der Datenbank, nur die Darstellung.
 - Wie lange KeePass die Zwischenablage nach dem Kopieren behält,
   stellt man in KeePass selbst ein: Extras > Optionen > Sicherheit.

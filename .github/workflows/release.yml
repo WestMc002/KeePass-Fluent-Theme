@@ -6,8 +6,9 @@
 # Ausloeser: Änderung von keepass.version oder dieser Datei auf main, Hand-Start über "Run workflow".
 # Release-Text: oben "Änderungen" = Zeilen mit "- " aus dem neuesten Commit, dessen
 # Text die Version nennt (Commit "KeePass Fluent Theme <Version> – Änderungen"), darunter die Installation.
-# Stehen im Commit nach einer Zeile "Changes:" weitere Zeilen mit "- ", erscheinen sie als
-# englischer Abschnitt "Changes" unter den Änderungen.
+# Stehen im Commit nach einer Zeile "English:" (früher "Changes:") weitere Zeilen mit "- ",
+# erscheinen sie als englischer Abschnitt "Changes" unter den Änderungen. Die Installation
+# steht danach auf Deutsch und auf Englisch.
 # Anhänge: FluentTheme.dll und zusätzlich ein ZIP mit DLL, Liesmich.txt und ReadMe.txt
 # (Browser blockieren einzelne DLL-Dateien häufiger als ein ZIP).
 # Vorabversion: Hand-Start auf dem Zweig "beta" mit vorab = true. Gebaut wird der Stand von
@@ -90,10 +91,10 @@ jobs:
             $sha = git log --format=%H -F --grep="$ver" -n 1
             if (-not $sha) { $sha = git rev-parse HEAD }
             $body = git log -1 --format=%b $sha
-            # Zeilen nach "Changes:" sind die englische Fassung
+            # Zeilen nach "English:" (früher "Changes:") sind die englische Fassung
             $items = @(); $itemsEn = @(); $en = $false
             foreach ($l in ($body -split "`r?`n")) {
-              if ($l -match '^\s*Changes\s*:?\s*$') { $en = $true; continue }
+              if ($l -match '^\s*(English|Changes)\s*:?\s*$') { $en = $true; continue }
               if ($l -notmatch '^\s*[-*] ') { continue }
               $t = '- ' + ($l.Trim() -replace '^[-*]\s+', '')
               if ($en) { $itemsEn += $t } else { $items += $t }
@@ -108,12 +109,11 @@ jobs:
               $zip = [bool]($assets | Where-Object { $_ -like '*.zip' })
             }
             $step1 = '1. `FluentTheme.dll` herunterladen.'
-            $stepEn = 'close KeePass, copy `FluentTheme.dll`'
+            $step1En = '1. Download `FluentTheme.dll`.'
             if ($zip) {
               $step1 = "1. ``KeePass-Fluent-Theme-$ver.zip`` herunterladen und entpacken (oder nur ``FluentTheme.dll`` herunterladen)."
-              $stepEn = "download and extract ``KeePass-Fluent-Theme-$ver.zip`` (or download only ``FluentTheme.dll``), close KeePass, copy ``FluentTheme.dll``"
+              $step1En = "1. Download and extract ``KeePass-Fluent-Theme-$ver.zip`` (or download only ``FluentTheme.dll``)."
             }
-            $lineEn = "**Installation (English):** $stepEn into the ``Plugins`` folder of KeePass (e.g. ``C:\Program Files (x86)\KeePass\Plugins``) and start KeePass. To update, simply replace the existing ``FluentTheme.dll``."
             $head = @()
             if ('${{ steps.ver.outputs.vorab }}' -eq '1') {
               $head = @('> **Vorabversion zum Testen.** KeePass meldet sie nicht als Update. Bitte nur installieren, wenn du darum gebeten wurdest.',
@@ -129,7 +129,13 @@ jobs:
               '',
               'Voraussetzung: KeePass 2.62 oder neuer unter Windows 10 oder 11 (runde Ecken und einige Details nur unter Windows 11). Ausführliche Beschreibung: README und `Liesmich.txt` im Repository.',
               '',
-              $lineEn
+              '## Installation (English)',
+              '',
+              $step1En,
+              '2. Close KeePass and copy the DLL into the `Plugins` folder of KeePass, e.g. `C:\Program Files (x86)\KeePass\Plugins`. To update, simply replace the existing `FluentTheme.dll`.',
+              '3. Start KeePass. The design follows light/dark mode and the Windows accent color automatically; settings under Tools › Fluent Design.',
+              '',
+              'Requirements: KeePass 2.62 or newer on Windows 10 or 11 (rounded corners and some details only on Windows 11). Full description: `README.en.md` and `ReadMe.txt` in the repository.'
             )
             $lines | Set-Content -Path "notes\$ver.md" -Encoding utf8   # pwsh 7: UTF-8 ohne BOM
             Write-Host "---- $ver"; Get-Content "notes\$ver.md"

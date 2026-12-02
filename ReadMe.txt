@@ -63,7 +63,9 @@ Features
   - select text and copy parts of it (Ctrl+C or right-click): in the
     title, the notes, the user name and the other fields (not for passwords and
     protected fields)
-  - open or save attachments with one click
+  - open or save attachments with one click (saving briefly creates a temporary
+    file in the target folder; if it is left behind after a crash, the next
+    start removes it, noted in %LOCALAPPDATA%\KeePass Fluent Theme)
   - created / modified / expires
   - optionally more properties: last used, usage count, versions in the
     history, UUID (copyable) and the notes of the group
@@ -98,6 +100,8 @@ All settings are in the menu Tools > Fluent Design:
   windows opened afterwards)
 - Modern toolbar icons
 - Version in the status bar (show or hide)
+- Language: Automatic, Deutsch or English (applies after restarting
+  KeePass)
 - Copy error report (only in case of problems; shows the report first,
   paths, user and database names are shortened by default)
 - Turn off Fluent design (KeePass default; takes effect after restarting
@@ -110,8 +114,10 @@ KeePass stores the settings in its configuration file
 
 Notes
 -----
-- Language: the plugin follows the language of KeePass. If KeePass is
-  set to German, it appears in German, otherwise in English.
+- Language: with "Automatic" the plugin follows the language of
+  KeePass. If KeePass is set to German, it appears in German, otherwise
+  in English. Under Tools > Fluent Design > Language you can also set
+  Deutsch or English permanently.
 - The plugin does not change any data in the database, only the
   appearance.
 - How long KeePass keeps copied data in the clipboard is set in KeePass

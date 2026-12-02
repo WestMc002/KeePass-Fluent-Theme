@@ -202,11 +202,14 @@ namespace FluentTheme
 		private static readonly TimeSpan RxTimeout = TimeSpan.FromMilliseconds(250);
 
 		// Laufwerk (C:\ bzw. C:/) oder UNC (\\Server\…), danach Ordner; jede Alternative beginnt mit
-		// einem anderen Zeichen, die Ordnerteile sind atomar (lineare Laufzeit). Der Dateiname endet
-		// spätestens an der ersten Endung, damit Text dahinter erhalten bleibt.
+		// einem anderen Zeichen, die Ordnerteile sind atomar (lineare Laufzeit). Der Rest bis zum
+		// nächsten Trennzeichen wird in ShortenPath ausgewertet.
 		private const string PathPattern =
 			@"(?:\b[A-Za-z]:[\\/]|\\\\)(?>[^\\/:*?""<>|\r\n]+[\\/])*" +
-			@"(?<name>[^\\/:*?""<>|\r\n]*?\.(?<ext>[A-Za-z0-9]{1,8})(?![A-Za-z0-9]))?";
+			@"(?<name>[^\\/:*?""<>|\r\n]*)";
+
+		// Endung im erfassten Rest; maßgeblich ist die letzte (Name.Teil.2024.kdbx → *.kdbx)
+		private const string ExtPattern = @"\.([A-Za-z0-9]{1,8})(?![\p{L}\p{N}])";
 
 		/// <summary>Gekürzter Bericht; null, wenn das Kürzen nicht sicher möglich war.</summary>
 		public static string Apply(string text, MainForm mf)
@@ -221,11 +224,7 @@ namespace FluentTheme
 				string s = text;
 				foreach(string dp in Longest(dbPaths)) s = ReplaceLiteral(s, dp, "<Datenbank>");
 
-				s = Regex.Replace(s, PathPattern, delegate(Match m)
-				{
-					Group ext = m.Groups["ext"];
-					return (ext.Success ? ("…\\*." + ext.Value) : "…\\");
-				}, RegexOptions.CultureInvariant, RxTimeout);
+				s = Regex.Replace(s, PathPattern, ShortenPath, RegexOptions.CultureInvariant, RxTimeout);
 
 				foreach(string dn in Longest(dbNames)) s = ReplaceWord(s, dn, "<Datenbank>");
 				s = ReplaceWord(s, SafeEnv(delegate { return Environment.UserName; }), "<Benutzer>");
@@ -239,6 +238,20 @@ namespace FluentTheme
 				FluentThemeExt.Report(ex);
 				return null;
 			}
+		}
+
+		/// <summary>Der Rest nach dem letzten Ordner kann Dateiname und folgender Text sein (Namen
+		/// dürfen Leerzeichen und Punkte enthalten). Bis einschließlich der letzten Endung gilt alles
+		/// als Name; im Zweifel wird eher zu viel gekürzt als ein Namensteil stehen gelassen.</summary>
+		private static string ShortenPath(Match m)
+		{
+			string rest = m.Groups["name"].Value;
+			if(rest.Length == 0) return "…\\";
+			Match last = null;
+			foreach(Match e in Regex.Matches(rest, ExtPattern, RegexOptions.CultureInvariant, RxTimeout))
+				last = e;
+			if(last == null) return "…\\…";
+			return ("…\\*." + last.Groups[1].Value + rest.Substring(last.Index + last.Length));
 		}
 
 		private static void CollectDatabases(MainForm mf, List<string> paths, List<string> names)

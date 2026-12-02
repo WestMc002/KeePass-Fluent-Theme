@@ -4,10 +4,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
 using System.Windows.Forms;
 
 using KeePass.Forms;
@@ -285,7 +289,7 @@ namespace FluentTheme
 				dlg.Filter = L.T("Alle Dateien (*.*)|*.*");
 				dlg.OverwritePrompt = true;
 				if(dlg.ShowDialog(owner) != DialogResult.OK) return;
-				try { WriteAtomic(dlg.FileName, pb); }
+				try { WriteAtomic(owner, dlg.FileName, pb); }
 				catch(Exception ex)
 				{
 					// Technische Details nur in den Fehlerbericht, nicht in die Meldung
@@ -298,39 +302,251 @@ namespace FluentTheme
 
 		/// <summary>Anhang erst vollständig in eine Hilfsdatei im Zielordner schreiben und das Ziel
 		/// danach in einem Schritt ersetzen: Bei einem Fehler bleibt eine vorhandene Datei unverändert.
+		/// Ersetzt wird nur, was beim Bestätigen schon da war (Rückfrage von „Speichern unter“);
+		/// ist das Ziel erst während des Schreibens entstanden, wird erneut gefragt.
 		/// Der entschlüsselte Inhalt wird danach im Speicher überschrieben.</summary>
-		private static void WriteAtomic(string dst, ProtectedBinary pb)
+		private static void WriteAtomic(IWin32Window owner, string dst, ProtectedBinary pb)
 		{
 			string full = Path.GetFullPath(dst);
+			bool replaceConfirmed = File.Exists(full);
 			string dir = Path.GetDirectoryName(full);
 			// neutraler Name, damit der Dateiname nicht doppelt im Ordner auftaucht
-			string tmp = Path.Combine(dir, "~FluentTheme-" + Guid.NewGuid().ToString("N") + ".tmp");
+			string tmp = Path.Combine(dir, TmpPrefix + Guid.NewGuid().ToString("N") + TmpSuffix);
 			byte[] data = null;
-			bool moved = false;
+			bool done = false;
+			bool created = false;
+			bool replaced = false;
+			// vor dem Anlegen vormerken: bleibt die Hilfsdatei nach einem Absturz liegen,
+			// räumt der nächste Start von KeePass sie weg
+			AddPending(tmp);
 			try
 			{
 				data = pb.ReadData();
-				using(FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-					4096, FileOptions.WriteThrough))
+				using(FileStream fs = CreatePrivate(tmp))
 				{
+					created = true;
 					fs.Write(data, 0, data.Length);
 					fs.Flush(true);
 				}
 				if(new FileInfo(tmp).Length != data.Length)
 					throw new IOException("Hilfsdatei unvollständig geschrieben.");
-				if(File.Exists(full)) File.Replace(tmp, full, null, true);
-				else File.Move(tmp, full);
-				moved = true;
+
+				if(replaceConfirmed && File.Exists(full))
+				{
+					File.Replace(tmp, full, null, true);
+					replaced = true;
+				}
+				else
+				{
+					try { File.Move(tmp, full); }
+					catch(IOException)
+					{
+						// Ziel ist erst nach der Bestätigung entstanden: nicht ungefragt ersetzen
+						if(!File.Exists(full) || !File.Exists(tmp)) throw;
+						if(MessageBox.Show(owner, L.T("Inzwischen gibt es dort schon eine Datei mit diesem Namen. Ersetzen?"),
+							"Fluent Theme", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+							MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+						File.Replace(tmp, full, null, true);
+						replaced = true;
+					}
+					// neue Datei: die eingeschränkten Rechte der Hilfsdatei durch die des Ordners ersetzen
+					// (beim Ersetzen behält Windows die Rechte der bisherigen Datei)
+					if(!replaced) InheritAcl(full);
+				}
+				done = true;
 			}
 			finally
 			{
 				if(data != null) Array.Clear(data, 0, data.Length);
-				if(!moved)
+				bool gone = done;
+				if(!done)
 				{
-					try { if(File.Exists(tmp)) File.Delete(tmp); }
+					try
+					{
+						if(File.Exists(tmp)) File.Delete(tmp);
+						gone = true;
+					}
 					catch(Exception ex) { FluentThemeExt.Report(ex); }
 				}
+				if(gone || !created) RemovePending(tmp);
 			}
+		}
+
+		private const string TmpPrefix = "~FluentTheme-";
+		private const string TmpSuffix = ".tmp";
+		private static readonly object s_pendingLock = new object();
+
+		/// <summary>Hilfsdatei nur für das eigene Konto lesbar anlegen (nicht vom Ordner geerbt),
+		/// damit der Klartext in freigegebenen Ordnern nicht für andere sichtbar ist. Geht das
+		/// nicht (z. B. FAT-Laufwerk), normal anlegen.</summary>
+		private static FileStream CreatePrivate(string path)
+		{
+			FileSecurity sec = null;
+			try
+			{
+				using(WindowsIdentity id = WindowsIdentity.GetCurrent())
+				{
+					sec = new FileSecurity();
+					sec.SetAccessRuleProtection(true, false);
+					sec.AddAccessRule(new FileSystemAccessRule(id.User, FileSystemRights.FullControl,
+						AccessControlType.Allow));
+				}
+				return new FileStream(path, FileMode.CreateNew, FileSystemRights.Write |
+					FileSystemRights.ReadAttributes | FileSystemRights.Synchronize, FileShare.None, 4096,
+					FileOptions.WriteThrough, sec);
+			}
+			catch(Exception ex)
+			{
+				if(File.Exists(path)) throw; // angelegt, aber Fehler danach: nicht erneut anlegen
+				if((ex is UnauthorizedAccessException) && (sec != null)) throw;
+				FluentThemeExt.Report(ex);
+			}
+			return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096,
+				FileOptions.WriteThrough);
+		}
+
+		/// <summary>Rechte wieder vom Ordner erben lassen (nur für neu angelegte Ziele).</summary>
+		private static void InheritAcl(string path)
+		{
+			try
+			{
+				FileSecurity sec = new FileSecurity();
+				sec.SetAccessRuleProtection(false, false);
+				File.SetAccessControl(path, sec);
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		private static string PendingFile()
+		{
+			string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+			if(string.IsNullOrEmpty(la)) return null;
+			return Path.Combine(Path.Combine(la, "KeePass Fluent Theme"), "Offene-Exporte.txt");
+		}
+
+		/// <summary>Liste offener Hilfsdateien lesen: einmal öffnen, höchstens 64 KB.</summary>
+		private static List<string> ReadPending(string file)
+		{
+			List<string> l = new List<string>();
+			if((file == null) || !File.Exists(file)) return l;
+			byte[] buf = new byte[64 * 1024 + 1];
+			int n = 0;
+			using(FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+			{
+				int r;
+				while((n < buf.Length) && ((r = fs.Read(buf, n, buf.Length - n)) > 0)) n += r;
+			}
+			if(n > 64 * 1024) return l; // zu groß: ungültig
+			foreach(string line in Encoding.UTF8.GetString(buf, 0, n).Split('\n'))
+			{
+				string t = line.Trim();
+				if(IsOurTmp(t) && !l.Contains(t)) l.Add(t);
+			}
+			return l;
+		}
+
+		private static void WritePending(string file, List<string> l)
+		{
+			if(l.Count == 0)
+			{
+				if(File.Exists(file)) File.Delete(file);
+				return;
+			}
+			Directory.CreateDirectory(Path.GetDirectoryName(file));
+			File.WriteAllText(file, string.Join("\n", l.ToArray()) + "\n", new UTF8Encoding(false));
+		}
+
+		/// <summary>Nur vollständige Pfade mit genau unserem Namensmuster.</summary>
+		private static bool IsOurTmp(string path)
+		{
+			if(string.IsNullOrEmpty(path)) return false;
+			string n;
+			try
+			{
+				if(!Path.IsPathRooted(path)) return false;
+				n = Path.GetFileName(path);
+			}
+			catch(ArgumentException) { return false; }
+			if((n.Length != TmpPrefix.Length + 32 + TmpSuffix.Length) || !n.StartsWith(TmpPrefix, StringComparison.Ordinal) ||
+				!n.EndsWith(TmpSuffix, StringComparison.Ordinal)) return false;
+			for(int i = TmpPrefix.Length; i < TmpPrefix.Length + 32; ++i)
+			{
+				char c = n[i];
+				if(!(((c >= '0') && (c <= '9')) || ((c >= 'a') && (c <= 'f')))) return false;
+			}
+			return true;
+		}
+
+		private static void AddPending(string tmp)
+		{
+			try
+			{
+				lock(s_pendingLock)
+				{
+					string f = PendingFile();
+					if(f == null) return;
+					List<string> l = ReadPending(f);
+					if(!l.Contains(tmp)) l.Add(tmp);
+					WritePending(f, l);
+				}
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		private static void RemovePending(string tmp)
+		{
+			try
+			{
+				lock(s_pendingLock)
+				{
+					string f = PendingFile();
+					if(f == null) return;
+					List<string> l = ReadPending(f);
+					if(l.Remove(tmp)) WritePending(f, l);
+				}
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		/// <summary>Beim Start: Hilfsdateien entfernen, die nach einem Absturz liegen geblieben sind.
+		/// Nur vorgemerkte Pfade mit unserem Namensmuster, keine Verknüpfungen, und nur, wenn sie
+		/// älter als zwei Minuten sind (eine zweite KeePass-Instanz könnte gerade speichern).</summary>
+		public static void CleanupExportTemps()
+		{
+			try
+			{
+				lock(s_pendingLock)
+				{
+					string f = PendingFile();
+					if(f == null) return;
+					List<string> l = ReadPending(f);
+					if(l.Count == 0)
+					{
+						if(File.Exists(f)) WritePending(f, l);
+						return;
+					}
+					List<string> keep = new List<string>();
+					foreach(string p in l)
+					{
+						try
+						{
+							if(!File.Exists(p)) continue;
+							FileInfo fi = new FileInfo(p);
+							if((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+							if((DateTime.UtcNow - fi.LastWriteTimeUtc) < TimeSpan.FromMinutes(2)) { keep.Add(p); continue; }
+							fi.Delete();
+						}
+						catch(Exception ex)
+						{
+							// z. B. Netzlaufwerk gerade nicht erreichbar: beim nächsten Start erneut
+							keep.Add(p);
+							FluentThemeExt.Report(ex);
+						}
+					}
+					WritePending(f, keep);
+				}
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
 		}
 
 		public static bool HasTag(PwEntry pe, string tag)

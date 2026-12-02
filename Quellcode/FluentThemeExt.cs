@@ -38,6 +38,7 @@ namespace FluentTheme
 		private const string CfgMoreLinks = "FluentTheme.FieldLinksMoreSchemes";
 		private const string CfgMoreProps = "FluentTheme.DetailsMoreProperties";
 		private const string CfgDisabled = "FluentTheme.Disabled";
+		private const string CfgLanguage = "FluentTheme.Language"; // "" = automatisch, "de", "en"
 
 		/// <summary>Design ausgeschaltet: Das Plugin verändert nichts, es bietet nur den Menüpunkt
 		/// zum Wiedereinschalten an. Wirksam nach einem Neustart von KeePass.</summary>
@@ -155,7 +156,10 @@ namespace FluentTheme
 		{
 			if(host == null) return false;
 			m_host = host;
-			L.Init(); // Sprache von KeePass übernehmen (Deutsch oder Englisch)
+			// Sprache: automatisch wie KeePass oder fest Deutsch/Englisch (Extras › Fluent-Design › Sprache)
+			L.Init(host.CustomConfig.GetString(CfgLanguage, string.Empty));
+			// Hilfsdateien vom Anhang-Speichern, die nach einem Absturz liegen geblieben sind
+			System.Threading.ThreadPool.QueueUserWorkItem(delegate { KpCompat.CleanupExportTemps(); });
 
 			// Screenshot-Modus (nur mit -fluent-screenshots:"Ordner", für die portable Screenshot-Kopie):
 			// Trigger, zuletzt geöffnete Datenbank und Update-Prüfung abschalten, bevor KeePass sie nutzt
@@ -167,6 +171,7 @@ namespace FluentTheme
 				// Niemals mit den echten Einstellungen des Benutzers: sofort beenden, nichts speichern
 				if(!ScreenshotRunner.UsesLocalConfig(shotDir)) Environment.Exit(1);
 				ScreenshotRunner.PrepareConfig();
+				L.Init("de"); // Screenshots für GitHub immer auf Deutsch
 			}
 			else if(host.CustomConfig.GetBool(CfgDisabled, false))
 			{
@@ -1266,6 +1271,22 @@ namespace FluentTheme
 			};
 			root.DropDownItems.Add(miVersion);
 
+			// Sprache: gilt nach einem Neustart von KeePass (Menüs und Fenster sind schon aufgebaut)
+			ToolStripMenuItem miLang = new ToolStripMenuItem(L.T("Sprache"));
+			ToolStripMenuItem[] langItems = new ToolStripMenuItem[] {
+				new ToolStripMenuItem(L.T(L.KeePassGerman ? "Automatisch (Deutsch)" : "Automatisch (Englisch)")),
+				new ToolStripMenuItem("Deutsch"),
+				new ToolStripMenuItem("English") };
+			string[] langValues = new string[] { string.Empty, "de", "en" };
+			for(int i = 0; i < langItems.Length; ++i)
+			{
+				string val = langValues[i];
+				langItems[i].Tag = val;
+				langItems[i].Click += delegate { SetLanguage(val); };
+				miLang.DropDownItems.Add(langItems[i]);
+			}
+			root.DropDownItems.Add(miLang);
+
 			root.DropDownItems.Add(new ToolStripSeparator());
 			ToolStripMenuItem miErr = new ToolStripMenuItem(L.T("Fehlerbericht kopieren"));
 			miErr.Click += delegate
@@ -1330,11 +1351,34 @@ namespace FluentTheme
 				foreach(ToolStripMenuItem mi in expiryItems) mi.Checked = ((int)mi.Tag == ed);
 				miIcons.Checked = this.ModernIcons;
 				miVersion.Checked = this.ShowVersion;
+				string lang = this.LanguageSetting;
+				foreach(ToolStripMenuItem mi in langItems) mi.Checked = string.Equals((string)mi.Tag, lang, StringComparison.Ordinal);
 				miErr.Enabled = (!string.IsNullOrEmpty(s_lastError) || (s_toolbarInfo.Length > 0) ||
 					(MenuStyler.MoveInfo.Length > 0) || ((Control.ModifierKeys & Keys.Shift) == Keys.Shift));
 			};
 
 			return root;
+		}
+
+		private string LanguageSetting
+		{
+			get
+			{
+				string v = (m_host.CustomConfig.GetString(CfgLanguage, string.Empty) ?? string.Empty).ToLowerInvariant();
+				return (((v == "de") || (v == "en")) ? v : string.Empty);
+			}
+		}
+
+		private void SetLanguage(string val)
+		{
+			try
+			{
+				if(string.Equals(val, this.LanguageSetting, StringComparison.Ordinal)) return;
+				m_host.CustomConfig.SetString(CfgLanguage, val);
+				MessageBox.Show(m_host.MainWindow, L.T("Die neue Sprache gilt nach einem Neustart von KeePass."),
+					"Fluent Theme", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			}
+			catch(Exception ex) { Report(ex); }
 		}
 
 		/// <summary>Design aus- oder einschalten. Das Umstellen im laufenden Betrieb würde nicht alles
