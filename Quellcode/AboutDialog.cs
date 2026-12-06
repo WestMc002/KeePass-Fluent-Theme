@@ -101,8 +101,10 @@ namespace FluentTheme
 			this.Controls.Add(MakeLabel(AppName, new Font("Segoe UI Semibold", 15f), p.Text,
 				new Rectangle(0, y, W, S(36))));
 			y += S(38);
-			this.Controls.Add(MakeLabel(L.F("Version {0}", Version), new Font("Segoe UI", 10.5f), p.Link,
-				new Rectangle(0, y, W, S(26))));
+			// Anzeige kurz (Haupt.Neben), volle Nummer im Tooltip (globale Regel „Kurze Versionsnummer“)
+			Label verLabel = MakeLabel(L.F("Version {0}", ShortVersion), new Font("Segoe UI", 10.5f), p.Link,
+				new Rectangle(0, y, W, S(26)));
+			this.Controls.Add(verLabel);
 			y += S(40);
 
 			// ---------- Karte mit Eckdaten ----------
@@ -118,6 +120,7 @@ namespace FluentTheme
 			table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 			ToolTip tip = new ModernToolTip();
 			this.Disposed += delegate { tip.Dispose(); };
+			tip.SetToolTip(verLabel, "Build " + Version);
 
 			string dll = string.Empty;
 			string built = "-";

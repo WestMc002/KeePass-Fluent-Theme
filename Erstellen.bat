@@ -6,7 +6,7 @@ ECHO #                                     #
 ECHO #  Autor: Guenther Schoder            #
 ECHO #         www.westmc002.de            #
 ECHO #                                     #
-ECHO #  Datum: 29.10.2026 / 25.11.2026     #
+ECHO #  Datum: 29.10.2026 / 06.12.2026     #
 ECHO #######################################
 ECHO.
 
@@ -73,6 +73,7 @@ FOR /F "usebackq delims=" %%M IN (`powershell -NoProfile -Command "$m=0; if(Test
 IF "%MINOR%"=="" GOTO :ERR_VERSION
 FOR /F "usebackq delims=" %%V IN (`powershell -NoProfile -Command "Get-Date -Format 'yyyy.MMdd'"`) DO SET "DATEVER=%%V"
 SET "VER=%MAJOR%.%MINOR%.%DATEVER%"
+SET "SHORTVER=%MAJOR%.%MINOR%"
 ECHO KeePass-Ordner: %KPDIR%
 ECHO Gebaut gegen:   KeePass %REFVER% (%REFDIR%)
 ECHO Neue Version:   %VER%
@@ -109,12 +110,15 @@ ECHO Backup der bisherigen DLL: %OLDDIR%
 MOVE /Y "%NEWDLL%" "%DLL%" >NUL
 IF ERRORLEVEL 1 GOTO :ERR_INSTALL
 COLOR A0
-ECHO Erfolgreich erstellt: %DLL% (Version %VER%)
+ECHO Erfolgreich erstellt: %DLL% (Version %SHORTVER%, Build %VER%)
 
 REM Projektspezifisch: Versionsdatei fuer die Update-Pruefung von KeePass (liegt auf GitHub)
-REM Name vor dem Doppelpunkt = AssemblyTitle des Plugins
+REM Name vor dem Doppelpunkt = AssemblyTitle des Plugins. KeePass sieht nur die kurze Nummer
+REM (1.47 ist neuer als 1.46.x und gilt bei 1.47.x als aktuell). Die zweite Zeile nennt die
+REM volle Nummer fuer den Release-Workflow; KeePass ignoriert unbekannte Namen.
 > "keepass.version" ECHO :
->> "keepass.version" ECHO Fluent Theme:%VER%
+>> "keepass.version" ECHO Fluent Theme:%SHORTVER%
+>> "keepass.version" ECHO Fluent Theme Build:%VER%
 >> "keepass.version" ECHO :
 
 REM Projektspezifisch: DLL in den KeePass-Plugins-Ordner kopieren

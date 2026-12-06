@@ -48,15 +48,31 @@ jobs:
         id: ver
         shell: pwsh
         run: |
+          # keepass.version: "Fluent Theme:<Version>" (ab 1.47 kurz, Haupt.Neben; davor lang) und
+          # ab 1.47 "Fluent Theme Build:<volle Nummer>" für die Dateiversion der DLL.
+          # Rückgabe "<Version>=<volle Nummer>" oder $null, wenn unlesbar.
+          function Read-Ver($lines) {
+            $v = $null; $b = $null
+            foreach ($l in $lines) {
+              if ($l -match '^Fluent Theme:\s*(.+)$') { if (-not $v) { $v = $Matches[1].Trim() } }
+              elseif ($l -match '^Fluent Theme Build:\s*(.+)$') { if (-not $b) { $b = $Matches[1].Trim() } }
+            }
+            if (-not $v -or ($v -notmatch '^\d+\.\d+(\.\d+\.\d+)?$')) { return $null }
+            if (-not $b) { $b = $v }
+            if ($b -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+              if ($v -match '^\d+\.\d+$') { $b = "$v.0.0" } else { return $null }
+            }
+            return "$v=$b"
+          }
           # Vorabversion: nur den aktuellen Stand des Zweigs beta bauen, sonst nichts anfassen
           if ('${{ inputs.vorab }}' -eq 'true') {
             if ('${{ github.ref_name }}' -ne 'beta') { throw 'Vorabversionen nur aus dem Zweig beta (main bleibt unverändert)' }
-            $line = Get-Content keepass.version | Where-Object { $_ -match '^Fluent Theme:' } | Select-Object -First 1
-            $v = $line.Split(':')[1].Trim()
-            if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Version in keepass.version unlesbar: '$v'" }
+            $vb = Read-Ver (Get-Content keepass.version)
+            if (-not $vb) { throw 'Version in keepass.version unlesbar' }
+            $v = $vb.Split('=')[0]
             gh release view "v$v-vorab" 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) { throw "Vorabversion v$v-vorab gibt es schon" }
-            "build=$v=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
+            "build=$vb=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
             "refresh=" >> $env:GITHUB_OUTPUT
             "vorab=1" >> $env:GITHUB_OUTPUT
             Write-Host "Vorabversion: $v aus $env:GITHUB_SHA"
@@ -68,12 +84,12 @@ jobs:
           $build = New-Object System.Collections.Generic.List[string]
           $seen = @{}
           foreach ($sha in @(git log --format=%H --reverse -- keepass.version)) {
-            $line = git show "${sha}:keepass.version" | Where-Object { $_ -match '^Fluent Theme:' } | Select-Object -First 1
-            if (-not $line) { continue }
-            $v = $line.Split(':')[1].Trim()
-            if (($v -notmatch '^\d+\.\d+\.\d+\.\d+$') -or $seen.ContainsKey($v)) { continue }
+            $vb = Read-Ver (git show "${sha}:keepass.version")
+            if (-not $vb) { continue }
+            $v = $vb.Split('=')[0]
+            if ($seen.ContainsKey($v)) { continue }
             $seen[$v] = $true
-            if ($existing -notcontains $v) { $build.Add("$v=$sha") }
+            if ($existing -notcontains $v) { $build.Add("$vb=$sha") }
           }
           "build=$($build -join ' ')" >> $env:GITHUB_OUTPUT
           "refresh=$($existing -join ' ')" >> $env:GITHUB_OUTPUT
@@ -87,8 +103,13 @@ jobs:
           $new = @('${{ steps.ver.outputs.build }}' -split ' ' | Where-Object { $_ } | ForEach-Object { $_.Split('=')[0] })
           $all = $new + @('${{ steps.ver.outputs.refresh }}' -split ' ' | Where-Object { $_ })
           foreach ($ver in $all) {
-            # "Änderungen" = Zeilen mit "- " aus dem neuesten Commit, dessen Text die Version nennt
-            $sha = git log --format=%H -F --grep="$ver" -n 1
+            # "Änderungen" = Zeilen mit "- " aus dem Commit mit genau dem Titel
+            # "KeePass Fluent Theme <Version> – Änderungen"; sonst (ältere Versionen) der neueste
+            # Commit, dessen Text die Version nennt. Bei kurzen Nummern (1.47) nur über den Titel,
+            # weil "1.47" auch in anderen Commits stehen kann.
+            $title = "KeePass Fluent Theme $ver – Änderungen"
+            $sha = git log --format='%H%x09%s' | ForEach-Object { $p = $_.Split("`t", 2); if ($p[1] -eq $title) { $p[0] } } | Select-Object -First 1
+            if (-not $sha -and ($ver -match '^\d+\.\d+\.\d+\.\d+$')) { $sha = git log --format=%H -F --grep="$ver" -n 1 }
             if (-not $sha) { $sha = git rev-parse HEAD }
             $body = git log -1 --format=%b $sha
             # Zeilen nach "English:" (früher "Changes:") sind die englische Fassung
@@ -161,17 +182,17 @@ jobs:
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           if (-not (Test-Path $csc)) { $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
           foreach ($pair in ('${{ steps.ver.outputs.build }}' -split ' ' | Where-Object { $_ })) {
-            $ver, $sha = $pair.Split('=')
-            Write-Host "==== v$ver aus $sha"
+            $ver, $full, $sha = $pair.Split('=')
+            Write-Host "==== v$ver (Build $full) aus $sha"
             # Stand dieser Version in einem eigenen Ordner auschecken
             $wt = Join-Path $env:RUNNER_TEMP "src-$ver"
             git worktree add --detach $wt $sha
             if ($LASTEXITCODE -ne 0) { throw "Stand $sha nicht auscheckbar" }
             @(
-              "[assembly: System.Reflection.AssemblyVersion(""$ver"")]"
-              "[assembly: System.Reflection.AssemblyFileVersion(""$ver"")]"
-              "[assembly: System.Reflection.AssemblyInformationalVersion(""$ver"")]"
-              "namespace FluentTheme { public static partial class AppInfo { public const string Version = ""$ver""; } }"
+              "[assembly: System.Reflection.AssemblyVersion(""$full"")]"
+              "[assembly: System.Reflection.AssemblyFileVersion(""$full"")]"
+              "[assembly: System.Reflection.AssemblyInformationalVersion(""$full"")]"
+              "namespace FluentTheme { public static partial class AppInfo { public const string Version = ""$full""; } }"
             ) | Set-Content "$wt\Quellcode\VersionInfo.cs" -Encoding utf8
             $out = Join-Path $env:RUNNER_TEMP "out-$ver"
             New-Item -ItemType Directory -Force $out | Out-Null
