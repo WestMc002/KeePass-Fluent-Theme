@@ -190,7 +190,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Stand $sha nicht auscheckbar" }
             @(
               "[assembly: System.Reflection.AssemblyVersion(""$full"")]"
-              "[assembly: System.Reflection.AssemblyFileVersion(""$full"")]"
+              "[assembly: System.Reflection.AssemblyFileVersion(""$ver"")]"   # kurz, wenn keepass.version kurz ist
               "[assembly: System.Reflection.AssemblyInformationalVersion(""$full"")]"
               "namespace FluentTheme { public static partial class AppInfo { public const string Version = ""$full""; } }"
             ) | Set-Content "$wt\Quellcode\VersionInfo.cs" -Encoding utf8

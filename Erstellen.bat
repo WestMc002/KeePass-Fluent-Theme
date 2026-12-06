@@ -80,8 +80,10 @@ ECHO Neue Version:   %VER%
 ECHO.
 
 REM Versionsdatei fuer den Compiler erzeugen
+REM Dateiversion kurz (Haupt.Neben): KeePass zeigt sie unter "Installiert" und vergleicht sie
+REM mit keepass.version. Die volle Nummer steht in Assembly- und Produktversion.
 > "%SRCDIR%\VersionInfo.cs" ECHO [assembly: System.Reflection.AssemblyVersion("%VER%")]
->> "%SRCDIR%\VersionInfo.cs" ECHO [assembly: System.Reflection.AssemblyFileVersion("%VER%")]
+>> "%SRCDIR%\VersionInfo.cs" ECHO [assembly: System.Reflection.AssemblyFileVersion("%SHORTVER%")]
 >> "%SRCDIR%\VersionInfo.cs" ECHO [assembly: System.Reflection.AssemblyInformationalVersion("%VER%")]
 >> "%SRCDIR%\VersionInfo.cs" ECHO namespace %NAMESPACE% { public static partial class AppInfo { public const string Version = "%VER%"; } }
 
@@ -97,7 +99,7 @@ IF NOT "%RESULT%"=="0" GOTO :ERR_BUILD
 REM Bisherige DLL sichern, falls ihre Version noch keinen Ordner in Backup hat
 IF NOT EXIST "%DLL%" GOTO :INSTALL
 SET "OLDVER="
-FOR /F "usebackq delims=" %%O IN (`powershell -NoProfile -Command "(Get-Item -LiteralPath '%DLL%').VersionInfo.FileVersion"`) DO SET "OLDVER=%%O"
+FOR /F "usebackq delims=" %%O IN (`powershell -NoProfile -Command "(Get-Item -LiteralPath '%DLL%').VersionInfo.ProductVersion"`) DO SET "OLDVER=%%O"
 IF "%OLDVER%"=="" SET "OLDVER=unbekannt"
 SET "OLDDIR=Backup\%NAME% v%OLDVER%"
 IF EXIST "%OLDDIR%\" GOTO :INSTALL
