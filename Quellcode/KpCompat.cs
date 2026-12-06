@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -287,7 +288,10 @@ namespace FluentTheme
 				dlg.Title = L.T("Anhang speichern");
 				dlg.FileName = name;
 				dlg.Filter = L.T("Alle Dateien (*.*)|*.*");
-				dlg.OverwritePrompt = true;
+				// Keine Rückfrage im Dialog: Ob ersetzt wird, entscheidet erst die Rückfrage beim
+				// tatsächlichen Konflikt (WriteAtomic), sonst könnte eine Datei ersetzt werden, die
+				// zwischen Dialog und Speichern entstanden ist
+				dlg.OverwritePrompt = false;
 				if(dlg.ShowDialog(owner) != DialogResult.OK) return;
 				try { WriteAtomic(owner, dlg.FileName, pb); }
 				catch(Exception ex)
@@ -302,13 +306,12 @@ namespace FluentTheme
 
 		/// <summary>Anhang erst vollständig in eine Hilfsdatei im Zielordner schreiben und das Ziel
 		/// danach in einem Schritt ersetzen: Bei einem Fehler bleibt eine vorhandene Datei unverändert.
-		/// Ersetzt wird nur, was beim Bestätigen schon da war (Rückfrage von „Speichern unter“);
-		/// ist das Ziel erst während des Schreibens entstanden, wird erneut gefragt.
+		/// Zuerst wird ohne Überschreiben verschoben; gibt es das Ziel schon, wird genau dann gefragt
+		/// (Vorauswahl „Nein“). Eine bloße Existenzprüfung gibt nie das Ersetzen frei.
 		/// Der entschlüsselte Inhalt wird danach im Speicher überschrieben.</summary>
 		private static void WriteAtomic(IWin32Window owner, string dst, ProtectedBinary pb)
 		{
 			string full = Path.GetFullPath(dst);
-			bool replaceConfirmed = File.Exists(full);
 			string dir = Path.GetDirectoryName(full);
 			// neutraler Name, damit der Dateiname nicht doppelt im Ordner auftaucht
 			string tmp = Path.Combine(dir, TmpPrefix + Guid.NewGuid().ToString("N") + TmpSuffix);
@@ -316,13 +319,12 @@ namespace FluentTheme
 			bool done = false;
 			bool created = false;
 			bool replaced = false;
-			// vor dem Anlegen vormerken: bleibt die Hilfsdatei nach einem Absturz liegen,
-			// räumt der nächste Start von KeePass sie weg
-			AddPending(tmp);
 			try
 			{
 				data = pb.ReadData();
-				using(FileStream fs = CreatePrivate(tmp))
+				// vormerken und anlegen unter derselben Sperre (siehe CreatePending); geschrieben
+				// wird danach über das offene, exklusive Handle
+				using(FileStream fs = CreatePending(tmp))
 				{
 					created = true;
 					fs.Write(data, 0, data.Length);
@@ -331,28 +333,29 @@ namespace FluentTheme
 				if(new FileInfo(tmp).Length != data.Length)
 					throw new IOException("Hilfsdatei unvollständig geschrieben.");
 
-				if(replaceConfirmed && File.Exists(full))
+				try { File.Move(tmp, full); }
+				catch(IOException)
 				{
-					File.Replace(tmp, full, null, true);
-					replaced = true;
-				}
-				else
-				{
-					try { File.Move(tmp, full); }
-					catch(IOException)
+					// Ziel gibt es schon: nur nach ausdrücklicher Zustimmung ersetzen
+					if(!File.Exists(full) || !File.Exists(tmp)) throw;
+					if(MessageBox.Show(owner, L.F("Die Datei „{0}“ gibt es dort schon. Ersetzen?", Path.GetFileName(full)),
+						"Fluent Theme", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+						MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+					try
 					{
-						// Ziel ist erst nach der Bestätigung entstanden: nicht ungefragt ersetzen
-						if(!File.Exists(full) || !File.Exists(tmp)) throw;
-						if(MessageBox.Show(owner, L.T("Inzwischen gibt es dort schon eine Datei mit diesem Namen. Ersetzen?"),
-							"Fluent Theme", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-							MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 						File.Replace(tmp, full, null, true);
 						replaced = true;
 					}
-					// neue Datei: die eingeschränkten Rechte der Hilfsdatei durch die des Ordners ersetzen
-					// (beim Ersetzen behält Windows die Rechte der bisherigen Datei)
-					if(!replaced) InheritAcl(full);
+					catch(FileNotFoundException)
+					{
+						// inzwischen wieder entfernt: dann einfach anlegen (wirft, falls erneut belegt)
+						if(File.Exists(full) || !File.Exists(tmp)) throw;
+						File.Move(tmp, full);
+					}
 				}
+				// neue Datei: die eingeschränkten Rechte der Hilfsdatei durch die des Ordners ersetzen
+				// (beim Ersetzen behält Windows die Rechte der bisherigen Datei)
+				if(!replaced) InheritAcl(full);
 				done = true;
 			}
 			finally
@@ -425,18 +428,26 @@ namespace FluentTheme
 		}
 
 		/// <summary>Liste offener Hilfsdateien lesen: einmal öffnen, höchstens 64 KB.</summary>
+		/// <summary>Obergrenze für die Liste, gilt beim Lesen und beim Schreiben.</summary>
+		private const int MaxPendingBytes = 64 * 1024;
+
+		/// <summary>Liste lesen. Ist sie zu groß, ist das ein Fehler (Ausnahme): Die Datei bleibt
+		/// unverändert erhalten, statt als leer zu gelten und dabei überschrieben oder gelöscht zu
+		/// werden; vorgemerkte Hilfsdateien gehen so nicht verloren.</summary>
 		private static List<string> ReadPending(string file)
 		{
 			List<string> l = new List<string>();
 			if((file == null) || !File.Exists(file)) return l;
-			byte[] buf = new byte[64 * 1024 + 1];
+			byte[] buf = new byte[MaxPendingBytes + 1];
 			int n = 0;
 			using(FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
 			{
 				int r;
 				while((n < buf.Length) && ((r = fs.Read(buf, n, buf.Length - n)) > 0)) n += r;
 			}
-			if(n > 64 * 1024) return l; // zu groß: ungültig
+			if(n > MaxPendingBytes)
+				throw new InvalidDataException("Liste offener Exporte ist größer als " +
+					MaxPendingBytes.ToString() + " Byte; sie bleibt unverändert: " + file);
 			foreach(string line in Encoding.UTF8.GetString(buf, 0, n).Split('\n'))
 			{
 				string t = line.Trim();
@@ -445,6 +456,8 @@ namespace FluentTheme
 			return l;
 		}
 
+		/// <summary>Liste atomar ersetzen: erst vollständig in eine Hilfsdatei, dann in einem Schritt
+		/// tauschen.</summary>
 		private static void WritePending(string file, List<string> l)
 		{
 			if(l.Count == 0)
@@ -452,8 +465,61 @@ namespace FluentTheme
 				if(File.Exists(file)) File.Delete(file);
 				return;
 			}
+			// dieselbe Grenze wie beim Lesen: nie eine Liste schreiben, die danach als ungültig gilt
+			byte[] b = new UTF8Encoding(false).GetBytes(string.Join("\n", l.ToArray()) + "\n");
+			if(b.Length > MaxPendingBytes)
+				throw new InvalidDataException("Liste offener Exporte würde größer als " +
+					MaxPendingBytes.ToString() + " Byte; nicht geschrieben.");
 			Directory.CreateDirectory(Path.GetDirectoryName(file));
-			File.WriteAllText(file, string.Join("\n", l.ToArray()) + "\n", new UTF8Encoding(false));
+			string tmp = file + ".neu-" + Guid.NewGuid().ToString("N");
+			try
+			{
+				using(FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+					4096, FileOptions.WriteThrough))
+				{
+					fs.Write(b, 0, b.Length);
+					fs.Flush(true);
+				}
+				if(File.Exists(file)) File.Replace(tmp, file, null, true);
+				else File.Move(tmp, file);
+				tmp = null;
+			}
+			finally
+			{
+				if(tmp != null)
+				{
+					try { if(File.Exists(tmp)) File.Delete(tmp); }
+					catch(Exception) { }
+				}
+			}
+		}
+
+		/// <summary>Liste unter Sperre bearbeiten: im Prozess per lock, prozessübergreifend (weitere
+		/// KeePass-Instanzen, auch in anderen Sitzungen desselben Kontos) über eine exklusiv geöffnete
+		/// Sperrdatei neben der Liste. Wartet höchstens 5 s, sonst Ausnahme.</summary>
+		private static void WithPendingLock(Action<string> work)
+		{
+			lock(s_pendingLock)
+			{
+				string f = PendingFile();
+				if(f == null) throw new IOException("Ordner für die Liste offener Exporte unbekannt.");
+				Directory.CreateDirectory(Path.GetDirectoryName(f));
+				string lockFile = f + ".sperre";
+				FileStream lk = null;
+				for(int i = 0; (lk == null) && (i < 50); ++i)
+				{
+					try
+					{
+						lk = new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+					}
+					catch(IOException)
+					{
+						if(i == 49) throw;
+						System.Threading.Thread.Sleep(100);
+					}
+				}
+				using(lk) { work(f); }
+			}
 		}
 
 		/// <summary>Nur vollständige Pfade mit genau unserem Namensmuster.</summary>
@@ -477,33 +543,44 @@ namespace FluentTheme
 			return true;
 		}
 
-		private static void AddPending(string tmp)
+		/// <summary>Hilfsdatei vormerken und exklusiv anlegen, beides unter derselben
+		/// prozessübergreifenden Sperre. So kann die Bereinigung einer anderen KeePass-Instanz die
+		/// Vormerkung nicht streichen, weil sie die Datei noch nicht sieht; danach hält das offene
+		/// Handle (FileShare.None) sie vom Löschen ab. Scheitert das Vormerken, wird keine
+		/// Klartextdatei angelegt; scheitert das Anlegen, wird die Vormerkung zurückgenommen.
+		/// Fehler gehen an den Aufrufer.</summary>
+		private static FileStream CreatePending(string tmp)
 		{
-			try
+			FileStream fs = null;
+			WithPendingLock(delegate(string f)
 			{
-				lock(s_pendingLock)
+				List<string> l = ReadPending(f);
+				if(!l.Contains(tmp)) l.Add(tmp);
+				WritePending(f, l);
+				try { fs = CreatePrivate(tmp); }
+				catch(Exception)
 				{
-					string f = PendingFile();
-					if(f == null) return;
-					List<string> l = ReadPending(f);
-					if(!l.Contains(tmp)) l.Add(tmp);
-					WritePending(f, l);
+					try
+					{
+						l.Remove(tmp);
+						WritePending(f, l);
+					}
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+					throw;
 				}
-			}
-			catch(Exception ex) { FluentThemeExt.Report(ex); }
+			});
+			return fs;
 		}
 
 		private static void RemovePending(string tmp)
 		{
 			try
 			{
-				lock(s_pendingLock)
+				WithPendingLock(delegate(string f)
 				{
-					string f = PendingFile();
-					if(f == null) return;
 					List<string> l = ReadPending(f);
 					if(l.Remove(tmp)) WritePending(f, l);
-				}
+				});
 			}
 			catch(Exception ex) { FluentThemeExt.Report(ex); }
 		}
@@ -515,10 +592,10 @@ namespace FluentTheme
 		{
 			try
 			{
-				lock(s_pendingLock)
+				string pf = PendingFile();
+				if((pf == null) || !File.Exists(pf)) return; // nichts vorgemerkt
+				WithPendingLock(delegate(string f)
 				{
-					string f = PendingFile();
-					if(f == null) return;
 					List<string> l = ReadPending(f);
 					if(l.Count == 0)
 					{
@@ -530,7 +607,11 @@ namespace FluentTheme
 					{
 						try
 						{
-							if(!File.Exists(p)) continue;
+							// nur bei eindeutig bestätigtem Fehlen streichen; ist das Laufwerk gerade nicht
+							// erreichbar oder der Zugriff verweigert, bleibt der Eintrag für den nächsten Start
+							FilePresence fp = ProbeFile(p);
+							if(fp == FilePresence.Missing) continue;
+							if(fp == FilePresence.Unknown) { keep.Add(p); continue; }
 							FileInfo fi = new FileInfo(p);
 							if((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 							if((DateTime.UtcNow - fi.LastWriteTimeUtc) < TimeSpan.FromMinutes(2)) { keep.Add(p); continue; }
@@ -544,10 +625,48 @@ namespace FluentTheme
 						}
 					}
 					WritePending(f, keep);
-				}
+				});
 			}
 			catch(Exception ex) { FluentThemeExt.Report(ex); }
 		}
+
+		private enum FilePresence { Present, Missing, Unknown }
+
+		/// <summary>Fragt die Dateiattribute direkt ab, statt File.Exists zu vertrauen (das liefert
+		/// auch bei Zugriffs- oder Verbindungsfehlern false). „Fehlt“ gilt nur, wenn Windows „Datei
+		/// bzw. Pfad nicht gefunden“ meldet und das Laufwerk bzw. die Freigabe selbst erreichbar
+		/// ist – zweimal geprüft, falls die Verbindung genau dazwischen zurückkam. Alles andere ist
+		/// „unbekannt“.</summary>
+		private static FilePresence ProbeFile(string path)
+		{
+			if(string.IsNullOrEmpty(path)) return FilePresence.Unknown;
+			if(GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES) return FilePresence.Present;
+			if(!IsNotFound(Marshal.GetLastWin32Error())) return FilePresence.Unknown;
+
+			string root = Path.GetPathRoot(path);
+			if(string.IsNullOrEmpty(root)) return FilePresence.Unknown;
+			if(!root.EndsWith("\\") && !root.EndsWith("/")) root += "\\"; // Freigabe: \\Server\Name\
+			uint ra = GetFileAttributes(root);
+			if((ra == INVALID_FILE_ATTRIBUTES) || ((ra & FILE_ATTRIBUTE_DIRECTORY) == 0))
+				return FilePresence.Unknown;
+
+			if(GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES) return FilePresence.Present;
+			return (IsNotFound(Marshal.GetLastWin32Error()) ? FilePresence.Missing : FilePresence.Unknown);
+		}
+
+		private static bool IsNotFound(int err)
+		{
+			return ((err == ERROR_FILE_NOT_FOUND) || (err == ERROR_PATH_NOT_FOUND));
+		}
+
+		private const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
+		private const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+		private const int ERROR_FILE_NOT_FOUND = 2;
+		private const int ERROR_PATH_NOT_FOUND = 3;
+
+		[DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", CharSet = CharSet.Unicode,
+			SetLastError = true)]
+		private static extern uint GetFileAttributes(string lpFileName);
 
 		public static bool HasTag(PwEntry pe, string tag)
 		{

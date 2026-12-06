@@ -251,7 +251,12 @@ namespace FluentTheme
 			foreach(Match e in Regex.Matches(rest, ExtPattern, RegexOptions.CultureInvariant, RxTimeout))
 				last = e;
 			if(last == null) return "…\\…";
-			return ("…\\*." + last.Groups[1].Value + rest.Substring(last.Index + last.Length));
+			// Endung nur behalten, wenn der Name dort eindeutig endet: am Textende, Zeilenende oder
+			// vor einem Zeichen, das in Dateinamen nicht erlaubt ist (der erfasste Rest hört genau
+			// dort auf). Leerzeichen, Punkt, Klammer, Komma oder ' können zum Namen gehören
+			// („Kunden.db interne Sicherung“), dann den ganzen Rest durch den Platzhalter ersetzen.
+			if(last.Index + last.Length < rest.Length) return "…\\…";
+			return ("…\\*." + last.Groups[1].Value);
 		}
 
 		private static void CollectDatabases(MainForm mf, List<string> paths, List<string> names)

@@ -199,13 +199,11 @@ namespace FluentTheme
 				m_area = Rectangle.FromLTRB(wr.Left, wr.Top, wr.Right, wr.Bottom);
 				m_area.Inflate(D(40), D(40));
 				m_area.Intersect(Screen.FromHandle(h).Bounds);
+				m_shotHandle = h;
 				// Maus vor jeder Aufnahme aus dem Bereich: sonst ist z. B. das X des Fensters
 				// hervorgehoben (Hover), wenn die Maus zufällig darüber stand
-				MouseAwayFrom(m_area, Screen.FromHandle(h));
-				// Das Verschieben allein reichte nicht immer (X blieb leicht hervorgehoben): Windows
-				// zusätzlich melden, dass die Maus den Fensterrahmen verlassen hat
-				SendMessage(h, WM_NCMOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
-				SendMessage(h, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
+				ClearHover(h);
+				RefreshCaption(h);
 				if(m_backdrop == null) m_backdrop = new Backdrop();
 				m_backdrop.BackColor = Color.Black;
 				m_backdrop.Bounds = m_area;
@@ -217,6 +215,11 @@ namespace FluentTheme
 			Add(700, delegate
 			{
 				EnsureOnlyDemo();
+				// unmittelbar vor der Aufnahme noch einmal: Maus sicher weg, Hover beendet und den
+				// Rahmen neu zeichnen. Im dunklen Dialog behielt der Bereich hinter dem X sonst
+				// manchmal die alte Farbe (grau hinterlegt), weil die Titelleistenfarbe erst nach dem
+				// letzten Zeichnen der Schaltflächen gesetzt wurde.
+				ClearHover(m_shotHandle);
 				m_black = Capture(m_area);
 				m_backdrop.BackColor = Color.White;
 				m_backdrop.Refresh();
@@ -400,21 +403,70 @@ namespace FluentTheme
 			Main.UpdateUI(false, null, false, null, false, null, false);
 		}
 
-		/// <summary>Maus in eine Ecke des Bildschirms setzen, die nicht im Aufnahmebereich liegt.</summary>
-		private static void MouseAwayFrom(Rectangle area, Screen scr)
+		/// <summary>Maus sicher aus dem Aufnahmebereich, Hover-Zustand des Fensters beenden und den
+		/// Rahmen (Titelleiste mit Schaltflächen) sofort neu zeichnen.</summary>
+		private void ClearHover(IntPtr h)
+		{
+			if(h == IntPtr.Zero) return;
+			MouseAwayFrom(m_area, Screen.FromHandle(h), h);
+			SendMessage(h, WM_NCMOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
+			SendMessage(h, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
+			RedrawWindow(h, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+		}
+
+		/// <summary>Titelleiste neu aufbauen: Die Schaltflächen (vor allem das X) behielten im dunklen
+		/// Dialog den Hintergrund aus der Zeit vor dem Setzen der Titelleistenfarbe (grauer Kasten).
+		/// Farbe zurücksetzen und neu setzen, Aktiv-Zustand neu melden und den Rahmen neu berechnen
+		/// lassen; die Wartezeit bis zur Aufnahme folgt danach.</summary>
+		private static void RefreshCaption(IntPtr h)
+		{
+			if(h == IntPtr.Zero) return;
+			try
+			{
+				if((GetWindowLong(h, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return;
+				Palette p = FluentThemeExt.CurrentPalette;
+				if(p == null) return;
+				int def = DWMWA_COLOR_DEFAULT;
+				DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, ref def, 4);
+				NativeMethods.SetTitleBar(h, p.Dark, p.Bg, p.Text, p.Border);
+				IntPtr active = (GetForegroundWindow() == h) ? new IntPtr(1) : IntPtr.Zero;
+				SendMessage(h, WM_NCACTIVATE, (active == IntPtr.Zero) ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
+				SendMessage(h, WM_NCACTIVATE, active, IntPtr.Zero);
+				SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+					SWP_NOACTIVATE | SWP_FRAMECHANGED);
+				RedrawWindow(h, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		/// <summary>Maus in eine Ecke des Bildschirms setzen, die nicht im Aufnahmebereich liegt und
+		/// über der nicht das aufzunehmende Fenster liegt (geprüft mit WindowFromPoint).</summary>
+		private static void MouseAwayFrom(Rectangle area, Screen scr, IntPtr h)
 		{
 			Rectangle b = scr.Bounds;
 			Point[] corners = new Point[] {
 				new Point(b.Right - 2, b.Bottom - 2), new Point(b.Left + 1, b.Bottom - 2),
 				new Point(b.Right - 2, b.Top + 1), new Point(b.Left + 1, b.Top + 1) };
-			Point to = corners[0];
 			foreach(Point pt in corners)
 			{
-				if(!area.Contains(pt)) { to = pt; break; }
+				if(area.Contains(pt)) continue;
+				// zweimal setzen, damit Windows eine echte Bewegung außerhalb des Fensters sieht
+				Cursor.Position = new Point(pt.X + ((pt.X > b.Left + 1) ? -1 : 1), pt.Y);
+				Cursor.Position = pt;
+				if(!OverWindow(h)) return;
 			}
-			// zweimal setzen, damit Windows eine echte Bewegung außerhalb des Fensters sieht
-			Cursor.Position = new Point(to.X + ((to.X > b.Left + 1) ? -1 : 1), to.Y);
-			Cursor.Position = to;
+			// keine passende Ecke: Bildschirmmitte unterhalb des Bereichs bzw. letzte Ecke behalten
+			Point below = new Point(area.Left + area.Width / 2, Math.Min(b.Bottom - 2, area.Bottom + 4));
+			if(!area.Contains(below)) Cursor.Position = below;
+		}
+
+		/// <summary>Liegt die Maus über dem Fenster (oder einem seiner Unterfenster)?</summary>
+		private static bool OverWindow(IntPtr h)
+		{
+			Point c = Cursor.Position;
+			IntPtr w = WindowFromPoint(new POINT(c.X, c.Y));
+			if(w == IntPtr.Zero) return false;
+			return ((w == h) || (GetAncestor(w, GA_ROOT) == h));
 		}
 
 		private void MouseAway()
@@ -719,6 +771,15 @@ namespace FluentTheme
 		}
 
 		private const uint SWP_NOACTIVATE = 0x0010;
+		private const uint SWP_NOSIZE = 0x0001;
+		private const uint SWP_NOMOVE = 0x0002;
+		private const uint SWP_NOZORDER = 0x0004;
+		private const uint SWP_FRAMECHANGED = 0x0020;
+		private const int GWL_STYLE = -16;
+		private const int WS_CAPTION = 0x00C00000;
+		private const int WM_NCACTIVATE = 0x0086;
+		private const int DWMWA_CAPTION_COLOR = 35;
+		private const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
 		private const uint GW_HWNDNEXT = 2;
 		private const int GWL_EXSTYLE = -20;
 		private const int WS_EX_TRANSPARENT = 0x00000020;
@@ -734,6 +795,17 @@ namespace FluentTheme
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr WindowFromPoint(POINT pt);
+
+		private IntPtr m_shotHandle;
+
+		private const uint RDW_INVALIDATE = 0x0001;
+		private const uint RDW_ERASE = 0x0004;
+		private const uint RDW_ALLCHILDREN = 0x0080;
+		private const uint RDW_UPDATENOW = 0x0100;
+		private const uint RDW_FRAME = 0x0400;
+
+		[DllImport("user32.dll")]
+		private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
 		private const int WM_NCMOUSELEAVE = 0x02A2;
 		private const int WM_MOUSELEAVE = 0x02A3;
@@ -765,6 +837,12 @@ namespace FluentTheme
 
 		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 		private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+		[DllImport("dwmapi.dll")]
+		private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr GetForegroundWindow();
 
 		[DllImport("dwmapi.dll")]
 		private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
