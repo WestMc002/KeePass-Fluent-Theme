@@ -92,9 +92,17 @@ namespace FluentTheme
 		private SCROLLINFO m_info;
 		private SCROLLINFO m_hinfo;
 		private float m_s = 1f;
+		// Detailansicht: Hintergrund des Fensters statt der Kartenfarbe, und Platz für die Leiste
+		// freihalten (sonst läge sie über dem rechten Rand der Karten)
+		private readonly bool m_pageStyle;
 
-		public OverlayScroll(Control target)
+		public OverlayScroll(Control target) : this(target, false)
 		{
+		}
+
+		public OverlayScroll(Control target, bool pageStyle)
+		{
+			m_pageStyle = pageStyle;
 			m_target = target;
 			m_origParent = target.Parent;
 			m_origDock = target.Dock;
@@ -155,6 +163,13 @@ namespace FluentTheme
 			get { return m_s; }
 		}
 
+		/// <summary>Das Feld, das an der Stelle des Ziels im Fenster liegt (für Sichtbarkeit und
+		/// Reihenfolge).</summary>
+		public Control Host
+		{
+			get { return m_wrap; }
+		}
+
 		internal SCROLLINFO InfoFor(bool horz)
 		{
 			return (horz ? m_hinfo : m_info);
@@ -163,9 +178,10 @@ namespace FluentTheme
 		public void Update(Palette p, float scale)
 		{
 			m_s = scale;
-			m_wrap.BackColor = p.Card;
-			m_bar.SetPalette(p, scale);
-			m_hbar.SetPalette(p, scale);
+			Color back = (m_pageStyle ? p.Bg : p.Card);
+			m_wrap.BackColor = back;
+			m_bar.SetPalette(p, scale, back);
+			m_hbar.SetPalette(p, scale, back);
 			DoLayout();
 			Sync();
 		}
@@ -191,8 +207,9 @@ namespace FluentTheme
 			Size cs = m_wrap.ClientSize;
 			int sbw = (m_sbVisible ? SystemInformation.VerticalScrollBarWidth : 0);
 			int sbh = (m_hVisible ? SystemInformation.HorizontalScrollBarHeight : 0);
-			m_target.SetBounds(0, 0, cs.Width + sbw, cs.Height + sbh);
 			int bw = (int)Math.Round(10 * m_s);
+			int reserve = ((m_pageStyle && m_sbVisible) ? bw : 0);
+			m_target.SetBounds(0, 0, Math.Max(0, cs.Width - reserve) + sbw, cs.Height + sbh);
 			m_bar.SetBounds(Math.Max(0, cs.Width - bw), 0, bw, Math.Max(0, cs.Height - (m_hVisible ? bw : 0)));
 			m_bar.Visible = m_sbVisible;
 			m_hbar.SetBounds(0, Math.Max(0, cs.Height - bw), Math.Max(0, cs.Width - (m_sbVisible ? bw : 0)), bw);
@@ -312,6 +329,14 @@ namespace FluentTheme
 				int dy = (pos - cur.nPos) * rowH;
 				SendMessage(lv.Handle, LVM_SCROLL, IntPtr.Zero, new IntPtr(dy));
 			}
+			else if((m_target is ScrollableControl) && ((ScrollableControl)m_target).AutoScroll)
+			{
+				// Panel mit AutoScroll (Detailansicht): zählt in Pixeln; die Position aus der
+				// Scroll-Nachricht beachtet es nicht (es fragt die echte Leiste) – direkt setzen
+				ScrollableControl sc = (ScrollableControl)m_target;
+				Point curPos = sc.AutoScrollPosition; // negativ
+				sc.AutoScrollPosition = (horz ? new Point(pos, -curPos.Y) : new Point(-curPos.X, pos));
+			}
 			else if((m_target is TreeView) && !horz)
 			{
 				// Der Baum zählt senkrecht in Zeilen. Die Position aus der Scroll-Nachricht beachtet er
@@ -339,6 +364,7 @@ namespace FluentTheme
 		private readonly OverlayScroll m_owner;
 		private readonly bool m_horz;
 		private Palette m_p;
+		private Color m_back;
 		private float m_s = 1f;
 		private bool m_hot;
 		private bool m_drag;
@@ -359,11 +385,12 @@ namespace FluentTheme
 			return (int)Math.Round(v * m_s);
 		}
 
-		public void SetPalette(Palette p, float scale)
+		public void SetPalette(Palette p, float scale, Color back)
 		{
 			m_p = p;
 			m_s = scale;
-			this.BackColor = p.Card;
+			m_back = back;
+			this.BackColor = back;
 			Invalidate();
 		}
 
@@ -393,11 +420,11 @@ namespace FluentTheme
 		{
 			if(m_p == null) return;
 			Graphics g = e.Graphics;
-			g.Clear(m_p.Card);
+			g.Clear(m_back);
 			Rectangle track, thumb;
 			int range;
 			if(!GetGeometry(out track, out thumb, out range)) return;
-			Color c = Palette.Blend(m_p.Card, m_p.Text, (m_hot || m_drag) ? 0.42 : 0.22);
+			Color c = Palette.Blend(m_back, m_p.Text, (m_hot || m_drag) ? 0.42 : 0.22);
 			Gfx.Fill(g, thumb, Math.Min(thumb.Width, thumb.Height) / 2, c);
 		}
 

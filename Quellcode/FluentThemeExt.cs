@@ -62,6 +62,7 @@ namespace FluentTheme
 		private DialogStyler m_dialogs;
 		private OverlayScroll m_treeScroll;
 		private OverlayScroll m_listScroll;
+		private OverlayScroll m_detailsScroll;
 		private Font m_menuBaseFont;
 		private Font m_menuBarFont;
 		private Font m_menuDropFont;
@@ -231,6 +232,8 @@ namespace FluentTheme
 				{
 					if((m_tv != null) && (m_tv.Parent != null)) m_treeScroll = new OverlayScroll(m_tv);
 					if((m_lv != null) && (m_lv.Parent != null)) m_listScroll = new OverlayScroll(m_lv);
+					// Detailansicht ebenfalls mit schmaler Leiste (Issue #10; vorher dunkle Windows-Leiste)
+					if((m_details != null) && (m_details.Parent != null)) m_detailsScroll = new OverlayScroll(m_details, true);
 				}
 				catch(Exception ex) { Report(ex); }
 
@@ -289,6 +292,7 @@ namespace FluentTheme
 				if(m_dialogs != null) m_dialogs.Detach();
 				if(m_treeScroll != null) { m_treeScroll.Dispose(); m_treeScroll = null; }
 				if(m_listScroll != null) { m_listScroll.Dispose(); m_listScroll = null; }
+				if(m_detailsScroll != null) { m_detailsScroll.Dispose(); m_detailsScroll = null; }
 				if(m_tabPainter != null) { m_tabPainter.Detach(); m_tabPainter = null; }
 				if(m_treeCard != null) m_treeCard.Detach();
 				if(m_listCard != null) m_listCard.Detach();
@@ -435,6 +439,7 @@ namespace FluentTheme
 				}
 				if(m_treeScroll != null) m_treeScroll.Update(m_p, m_s);
 				if(m_listScroll != null) m_listScroll.Update(m_p, m_s);
+				if(m_detailsScroll != null) m_detailsScroll.Update(m_p, m_s);
 				StyleMenuBar();
 				m_menus.Update(m_p, m_s);
 				foreach(ToolStrip ts in m_strips) m_menus.Attach(ts);
@@ -498,8 +503,12 @@ namespace FluentTheme
 					m_details.RevealSeconds = this.RevealSeconds;
 					m_details.MoreLinks = this.MoreLinks;
 					m_details.MoreProps = this.MoreProps;
-					m_details.Visible = this.ModernDetails;
-					if(m_details.Visible) m_details.BringToFront();
+					// Mit schmaler Leiste liegt die Detailansicht in einem eigenen Feld; dessen
+					// Sichtbarkeit entscheidet, sonst verdeckte es die Standardansicht von KeePass
+					Control dHost = ((m_detailsScroll != null) ? m_detailsScroll.Host : (Control)m_details);
+					if(dHost != m_details) m_details.Visible = true;
+					dHost.Visible = this.ModernDetails;
+					if(dHost.Visible) dHost.BringToFront();
 					m_details.RefreshIfChanged(true);
 				}
 
