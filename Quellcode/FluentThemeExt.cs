@@ -63,6 +63,7 @@ namespace FluentTheme
 		private OverlayScroll m_treeScroll;
 		private OverlayScroll m_listScroll;
 		private OverlayScroll m_detailsScroll;
+		private RichViewColors m_richColors; // klassische Detailansicht: Text- und Linkfarbe (Issue #11)
 		private Font m_menuBaseFont;
 		private Font m_menuBarFont;
 		private Font m_menuDropFont;
@@ -187,6 +188,7 @@ namespace FluentTheme
 				m_tabs = FindControl<TabControl>(mf, "m_tabMain");
 				m_lv = FindControl<ListView>(mf, "m_lvEntries");
 				m_rich = FindControl<RichTextBox>(mf, "m_richEntryView");
+				if(m_rich != null) m_richColors = new RichViewColors(m_rich);
 
 				if((m_tv != null) && (m_tv.Parent != null))
 				{
@@ -293,6 +295,7 @@ namespace FluentTheme
 				if(m_treeScroll != null) { m_treeScroll.Dispose(); m_treeScroll = null; }
 				if(m_listScroll != null) { m_listScroll.Dispose(); m_listScroll = null; }
 				if(m_detailsScroll != null) { m_detailsScroll.Dispose(); m_detailsScroll = null; }
+				if(m_richColors != null) { m_richColors.Dispose(); m_richColors = null; }
 				if(m_tabPainter != null) { m_tabPainter.Detach(); m_tabPainter = null; }
 				if(m_treeCard != null) m_treeCard.Detach();
 				if(m_listCard != null) m_listCard.Detach();
@@ -496,6 +499,7 @@ namespace FluentTheme
 				{
 					m_rich.BorderStyle = BorderStyle.None;
 					m_rich.BackColor = m_p.Card;
+					if(m_richColors != null) m_richColors.SetColors(m_p.Text, m_p.Link);
 				}
 				if(m_details != null)
 				{
@@ -1160,12 +1164,15 @@ namespace FluentTheme
 
 			// Zeilenhöhe
 			ToolStripMenuItem miRows = new ToolStripMenuItem(L.T("Zeilenhöhe"));
+			ToolStripMenuItem miR22 = new ToolStripMenuItem(L.T("Sehr kompakt"));
+			miR22.Click += delegate { SetRowHeight(22); };
 			ToolStripMenuItem miR24 = new ToolStripMenuItem(L.T("Kompakt"));
 			miR24.Click += delegate { SetRowHeight(24); };
 			ToolStripMenuItem miR28 = new ToolStripMenuItem(L.T("Normal"));
 			miR28.Click += delegate { SetRowHeight(28); };
 			ToolStripMenuItem miR32 = new ToolStripMenuItem(L.T("Groß"));
 			miR32.Click += delegate { SetRowHeight(32); };
+			miRows.DropDownItems.Add(miR22);
 			miRows.DropDownItems.Add(miR24);
 			miRows.DropDownItems.Add(miR28);
 			miRows.DropDownItems.Add(miR32);
@@ -1339,6 +1346,7 @@ namespace FluentTheme
 				miCustom.Checked = !known;
 
 				int rh = this.RowHeight;
+				miR22.Checked = (rh == 22);
 				miR24.Checked = (rh == 24);
 				miR28.Checked = (rh == 28);
 				miR32.Checked = (rh == 32);

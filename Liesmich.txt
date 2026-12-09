@@ -87,7 +87,7 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
 
 - Wie Windows / Hell / Dunkel
 - Akzentfarbe (Standard: Windows-Akzentfarbe)
-- Zeilenhöhe der Eintragsliste (24, 28 oder 32 Pixel)
+- Zeilenhöhe der Eintragsliste (22, 24, 28 oder 32 Pixel)
 - Moderne Detailansicht (aus = KeePass-Standardansicht)
 - Höhe der Detailansicht automatisch anpassen
 - Weitere Protokolle in Zusatzfeldern anklickbar (ftp, ssh …; Standard: aus –

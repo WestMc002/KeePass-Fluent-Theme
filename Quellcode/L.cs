@@ -111,6 +111,7 @@ namespace FluentTheme
 			{ "Orange", "Orange" },
 			{ "Eigene Farbe …", "Custom color …" },
 			{ "Zeilenhöhe", "Row height" },
+			{ "Sehr kompakt", "Very compact" },
 			{ "Kompakt", "Compact" },
 			{ "Normal", "Normal" },
 			{ "Groß", "Large" },

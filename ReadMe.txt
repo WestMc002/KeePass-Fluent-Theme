@@ -86,7 +86,7 @@ All settings are in the menu Tools > Fluent Design:
 
 - Like Windows / Light / Dark
 - Accent color (default: Windows accent color)
-- Row height of the entry list (24, 28 or 32 pixels)
+- Row height of the entry list (22, 24, 28 or 32 pixels)
 - Modern entry details (off = standard KeePass view)
 - Adjust height of entry details automatically
 - More protocols clickable in additional fields (ftp, ssh …; default: off –
