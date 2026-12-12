@@ -45,6 +45,18 @@ namespace FluentTheme
 		private const int SB_THUMBTRACK = 5;
 		private const int SB_ENDSCROLL = 8;
 		private const int LVM_SCROLL = 0x1014;
+		private const int EM_GETSCROLLPOS = 0x0400 + 221;
+		private const int EM_SETSCROLLPOS = 0x0400 + 222;
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct POINT
+		{
+			public int x;
+			public int y;
+		}
+
+		[DllImport("user32.dll", EntryPoint = "SendMessageW")]
+		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref POINT lParam);
 
 		private sealed class Hook : NativeWindow
 		{
@@ -95,21 +107,31 @@ namespace FluentTheme
 		// Detailansicht: Hintergrund des Fensters statt der Kartenfarbe, und Platz für die Leiste
 		// freihalten (sonst läge sie über dem rechten Rand der Karten)
 		private readonly bool m_pageStyle;
+		// Klassische Detailansicht: das Ziel sitzt in einer Karte mit runden Ecken und Abstand zum
+		// Rand wie Gruppenbaum und Eintragsliste (Issue #11); die Leiste liegt innen am rechten Rand
+		private readonly bool m_card;
+		// nur im Kartenmodus: schneidet die echte Leiste des Ziels ab, ohne über die Karte zu ragen
+		private readonly Panel m_clip;
 
 		public OverlayScroll(Control target) : this(target, false)
 		{
 		}
 
-		public OverlayScroll(Control target, bool pageStyle)
+		public OverlayScroll(Control target, bool pageStyle) : this(target, pageStyle, false)
+		{
+		}
+
+		public OverlayScroll(Control target, bool pageStyle, bool card)
 		{
 			m_pageStyle = pageStyle;
+			m_card = card;
 			m_target = target;
 			m_origParent = target.Parent;
 			m_origDock = target.Dock;
 
 			int idx = m_origParent.Controls.GetChildIndex(target);
 			m_origParent.SuspendLayout();
-			m_wrap = new Panel();
+			m_wrap = (card ? new CardPanel(this) : new Panel());
 			m_wrap.Dock = DockStyle.Fill;
 			m_wrap.Margin = Padding.Empty;
 			m_wrap.Padding = Padding.Empty;
@@ -118,7 +140,15 @@ namespace FluentTheme
 			m_origParent.Controls.SetChildIndex(m_wrap, idx);
 
 			target.Dock = DockStyle.None;
-			target.Parent = m_wrap;
+			if(card)
+			{
+				m_clip = new Panel();
+				m_clip.Margin = Padding.Empty;
+				m_clip.Padding = Padding.Empty;
+				m_wrap.Controls.Add(m_clip);
+				target.Parent = m_clip;
+			}
+			else target.Parent = m_wrap;
 
 			m_bar = new ThinScrollBar(this, false);
 			m_wrap.Controls.Add(m_bar);
@@ -178,8 +208,11 @@ namespace FluentTheme
 		public void Update(Palette p, float scale)
 		{
 			m_s = scale;
-			Color back = (m_pageStyle ? p.Bg : p.Card);
-			m_wrap.BackColor = back;
+			Color back = ((m_pageStyle && !m_card) ? p.Bg : p.Card);
+			m_p = p;
+			m_wrap.BackColor = (m_card ? p.Bg : back);
+			if(m_clip != null) m_clip.BackColor = p.Card;
+			m_wrap.Invalidate();
 			m_bar.SetPalette(p, scale, back);
 			m_hbar.SetPalette(p, scale, back);
 			DoLayout();
@@ -202,8 +235,73 @@ namespace FluentTheme
 			DoLayout();
 		}
 
+		private Palette m_p;
+
+		private int D(int v)
+		{
+			return (int)Math.Round(v * m_s);
+		}
+
+		/// <summary>Karte im Kartenmodus: Abstand zum Rand wie CardFrame (6 × Skalierung).</summary>
+		private Rectangle CardRect()
+		{
+			Size cs = m_wrap.ClientSize;
+			int m = D(6);
+			return new Rectangle(m, m, Math.Max(0, cs.Width - 2 * m), Math.Max(0, cs.Height - 2 * m));
+		}
+
+		/// <summary>Kartenmodus: Text mit Innenabstand in der Karte, schmale Leiste innen am rechten
+		/// Rand; die echte Leiste des Ziels liegt rechts außerhalb von m_clip.</summary>
+		private void DoCardLayout()
+		{
+			Rectangle card = CardRect();
+			int bw = (int)Math.Round(10 * m_s);
+			int padX = D(12), padY = D(8);
+			int sbw = (m_sbVisible ? SystemInformation.VerticalScrollBarWidth : 0);
+			Rectangle text = new Rectangle(card.Left + padX, card.Top + padY,
+				Math.Max(0, card.Width - 2 * padX), Math.Max(0, card.Height - 2 * padY));
+			Rectangle bar = new Rectangle(card.Right - D(2) - bw, card.Top + D(6), bw,
+				Math.Max(0, card.Height - D(12)));
+			if(m_sbVisible) text.Width = Math.Max(0, Math.Min(text.Right, bar.Left - D(4)) - text.Left);
+			m_clip.SetBounds(text.Left, text.Top, text.Width, text.Height);
+			m_target.SetBounds(0, 0, text.Width + sbw, text.Height);
+			m_bar.SetBounds(bar.Left, bar.Top, bar.Width, bar.Height);
+			m_bar.Visible = m_sbVisible;
+			m_hbar.Visible = false; // Textfeld bricht um, waagerecht gibt es nichts zu blättern
+			m_wrap.Invalidate();
+		}
+
+		private void PaintCard(Graphics g)
+		{
+			if(m_p == null) return;
+			Rectangle card = CardRect();
+			if((card.Width <= 0) || (card.Height <= 0)) return;
+			Gfx.Fill(g, card, D(8), m_p.Card);
+			Gfx.Stroke(g, card, D(8), m_p.Border);
+		}
+
+		private sealed class CardPanel : Panel
+		{
+			private readonly OverlayScroll m_owner;
+
+			public CardPanel(OverlayScroll owner)
+			{
+				m_owner = owner;
+				SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+					ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+			}
+
+			protected override void OnPaint(PaintEventArgs e)
+			{
+				base.OnPaint(e);
+				try { m_owner.PaintCard(e.Graphics); }
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+			}
+		}
+
 		private void DoLayout()
 		{
+			if(m_card) { DoCardLayout(); return; }
 			Size cs = m_wrap.ClientSize;
 			int sbw = (m_sbVisible ? SystemInformation.VerticalScrollBarWidth : 0);
 			int sbh = (m_hVisible ? SystemInformation.HorizontalScrollBarHeight : 0);
@@ -336,6 +434,16 @@ namespace FluentTheme
 				ScrollableControl sc = (ScrollableControl)m_target;
 				Point curPos = sc.AutoScrollPosition; // negativ
 				sc.AutoScrollPosition = (horz ? new Point(pos, -curPos.Y) : new Point(-curPos.X, pos));
+			}
+			else if(m_target is RichTextBox)
+			{
+				// Textfeld (klassische Detailansicht): zählt in Pixeln; EM_SETSCROLLPOS statt der
+				// Scroll-Nachricht, die nur 16 Bit für die Position hat
+				POINT pt = new POINT();
+				SendMessage(m_target.Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref pt);
+				if(horz) pt.x = pos;
+				else pt.y = pos;
+				SendMessage(m_target.Handle, EM_SETSCROLLPOS, IntPtr.Zero, ref pt);
 			}
 			else if((m_target is TreeView) && !horz)
 			{

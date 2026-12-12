@@ -494,12 +494,15 @@ namespace FluentTheme
 			}
 		}
 
-		/// <summary>Liste unter Sperre bearbeiten: im Prozess per lock, prozessübergreifend (weitere
+		/// <summary>Liste unter Sperre bearbeiten: im Prozess per Monitor, prozessübergreifend (weitere
 		/// KeePass-Instanzen, auch in anderen Sitzungen desselben Kontos) über eine exklusiv geöffnete
-		/// Sperrdatei neben der Liste. Wartet höchstens 5 s, sonst Ausnahme.</summary>
+		/// Sperrdatei neben der Liste. Wartet je Sperre höchstens 5 s, sonst Ausnahme. Unter der
+		/// Sperre nur kurze Arbeit an der Liste (keine Zugriffe auf vorgemerkte Dateien).</summary>
 		private static void WithPendingLock(Action<string> work)
 		{
-			lock(s_pendingLock)
+			if(!System.Threading.Monitor.TryEnter(s_pendingLock, 5000))
+				throw new IOException("Liste offener Exporte ist gerade belegt.");
+			try
 			{
 				string f = PendingFile();
 				if(f == null) throw new IOException("Ordner für die Liste offener Exporte unbekannt.");
@@ -520,6 +523,7 @@ namespace FluentTheme
 				}
 				using(lk) { work(f); }
 			}
+			finally { System.Threading.Monitor.Exit(s_pendingLock); }
 		}
 
 		/// <summary>Nur vollständige Pfade mit genau unserem Namensmuster.</summary>
@@ -588,12 +592,18 @@ namespace FluentTheme
 		/// <summary>Beim Start: Hilfsdateien entfernen, die nach einem Absturz liegen geblieben sind.
 		/// Nur vorgemerkte Pfade mit unserem Namensmuster, keine Verknüpfungen, und nur, wenn sie
 		/// älter als zwei Minuten sind (eine zweite KeePass-Instanz könnte gerade speichern).</summary>
+		/// <summary>Beim Start: vorgemerkte Hilfsdateien prüfen und alte entfernen. Unter der Sperre
+		/// wird nur die Liste gelesen bzw. am Ende geändert; Dateiprüfung und Löschen laufen ohne
+		/// Sperre, damit ein langsames Netzlaufwerk keinen neuen Export aufhält. Gestrichen werden
+		/// danach nur die hier erledigten Einträge aus der dann aktuellen Liste.</summary>
 		public static void CleanupExportTemps()
 		{
 			try
 			{
 				string pf = PendingFile();
 				if((pf == null) || !File.Exists(pf)) return; // nichts vorgemerkt
+
+				List<string> snapshot = null;
 				WithPendingLock(delegate(string f)
 				{
 					List<string> l = ReadPending(f);
@@ -602,29 +612,44 @@ namespace FluentTheme
 						if(File.Exists(f)) WritePending(f, l);
 						return;
 					}
-					List<string> keep = new List<string>();
-					foreach(string p in l)
+					snapshot = new List<string>(l);
+				});
+				if(snapshot == null) return;
+
+				// ohne Sperre: jede Datei prüfen; erledigt = sicher fehlend, Verknüpfung oder gelöscht
+				List<string> done = new List<string>();
+				foreach(string p in snapshot)
+				{
+					try
 					{
-						try
-						{
-							// nur bei eindeutig bestätigtem Fehlen streichen; ist das Laufwerk gerade nicht
-							// erreichbar oder der Zugriff verweigert, bleibt der Eintrag für den nächsten Start
-							FilePresence fp = ProbeFile(p);
-							if(fp == FilePresence.Missing) continue;
-							if(fp == FilePresence.Unknown) { keep.Add(p); continue; }
-							FileInfo fi = new FileInfo(p);
-							if((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-							if((DateTime.UtcNow - fi.LastWriteTimeUtc) < TimeSpan.FromMinutes(2)) { keep.Add(p); continue; }
-							fi.Delete();
-						}
-						catch(Exception ex)
-						{
-							// z. B. Netzlaufwerk gerade nicht erreichbar: beim nächsten Start erneut
-							keep.Add(p);
-							FluentThemeExt.Report(ex);
-						}
+						// nur bei eindeutig bestätigtem Fehlen streichen; ist das Laufwerk gerade nicht
+						// erreichbar oder der Zugriff verweigert, bleibt der Eintrag für den nächsten Start
+						FilePresence fp = ProbeFile(p);
+						if(fp == FilePresence.Missing) { done.Add(p); continue; }
+						if(fp == FilePresence.Unknown) continue;
+						FileInfo fi = new FileInfo(p);
+						if((fi.Attributes & FileAttributes.ReparsePoint) != 0) { done.Add(p); continue; }
+						// jünger als 2 Minuten: womöglich ein laufender Export (eine offene Datei lässt
+						// sich ohnehin nicht löschen, siehe CreatePending)
+						if((DateTime.UtcNow - fi.LastWriteTimeUtc) < TimeSpan.FromMinutes(2)) continue;
+						fi.Delete();
+						done.Add(p);
 					}
-					WritePending(f, keep);
+					catch(Exception ex)
+					{
+						// z. B. Netzlaufwerk gerade nicht erreichbar: beim nächsten Start erneut
+						FluentThemeExt.Report(ex);
+					}
+				}
+				if(done.Count == 0) return;
+
+				// kurz unter Sperre: nur die erledigten Einträge aus der aktuellen Liste streichen
+				// (inzwischen neu vorgemerkte Exporte bleiben unberührt)
+				WithPendingLock(delegate(string f)
+				{
+					List<string> l = ReadPending(f);
+					int n = l.RemoveAll(delegate(string x) { return done.Contains(x); });
+					if(n > 0) WritePending(f, l);
 				});
 			}
 			catch(Exception ex) { FluentThemeExt.Report(ex); }

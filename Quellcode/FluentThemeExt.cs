@@ -63,6 +63,7 @@ namespace FluentTheme
 		private OverlayScroll m_treeScroll;
 		private OverlayScroll m_listScroll;
 		private OverlayScroll m_detailsScroll;
+		private OverlayScroll m_richScroll; // klassische Detailansicht (Issue #11)
 		private RichViewColors m_richColors; // klassische Detailansicht: Text- und Linkfarbe (Issue #11)
 		private Font m_menuBaseFont;
 		private Font m_menuBarFont;
@@ -236,6 +237,9 @@ namespace FluentTheme
 					if((m_lv != null) && (m_lv.Parent != null)) m_listScroll = new OverlayScroll(m_lv);
 					// Detailansicht ebenfalls mit schmaler Leiste (Issue #10; vorher dunkle Windows-Leiste)
 					if((m_details != null) && (m_details.Parent != null)) m_detailsScroll = new OverlayScroll(m_details, true);
+					// klassische Detailansicht ebenfalls (Issue #11: bisher immer die Windows-Leiste), dazu
+					// als Karte mit Abstand zum Rand wie Gruppenbaum und Eintragsliste
+					if((m_rich != null) && (m_rich.Parent != null)) m_richScroll = new OverlayScroll(m_rich, true, true);
 				}
 				catch(Exception ex) { Report(ex); }
 
@@ -295,6 +299,7 @@ namespace FluentTheme
 				if(m_treeScroll != null) { m_treeScroll.Dispose(); m_treeScroll = null; }
 				if(m_listScroll != null) { m_listScroll.Dispose(); m_listScroll = null; }
 				if(m_detailsScroll != null) { m_detailsScroll.Dispose(); m_detailsScroll = null; }
+				if(m_richScroll != null) { m_richScroll.Dispose(); m_richScroll = null; }
 				if(m_richColors != null) { m_richColors.Dispose(); m_richColors = null; }
 				if(m_tabPainter != null) { m_tabPainter.Detach(); m_tabPainter = null; }
 				if(m_treeCard != null) m_treeCard.Detach();
@@ -443,6 +448,7 @@ namespace FluentTheme
 				if(m_treeScroll != null) m_treeScroll.Update(m_p, m_s);
 				if(m_listScroll != null) m_listScroll.Update(m_p, m_s);
 				if(m_detailsScroll != null) m_detailsScroll.Update(m_p, m_s);
+				if(m_richScroll != null) m_richScroll.Update(m_p, m_s);
 				StyleMenuBar();
 				m_menus.Update(m_p, m_s);
 				foreach(ToolStrip ts in m_strips) m_menus.Attach(ts);
@@ -829,6 +835,7 @@ namespace FluentTheme
 				if(m_dialogs != null) m_dialogs.Poll();
 				if(m_treeScroll != null) m_treeScroll.Sync();
 				if(m_listScroll != null) m_listScroll.Sync();
+				if(m_richScroll != null) m_richScroll.Sync();
 				if(this.ModernIcons)
 				{
 					// KeePass tauscht manche Symbole selbst aus (z. B. Speichern) - wieder ersetzen
