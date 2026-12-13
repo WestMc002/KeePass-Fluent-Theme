@@ -183,6 +183,11 @@ namespace FluentTheme
 			if(!m_attached || (m_p == null)) return;
 
 			if(!m_lv.OwnerDraw) m_lv.OwnerDraw = true;
+			// Doppelpufferung prüfen und bei Bedarf wieder einschalten: KeePass bzw. WinForms setzen die
+			// erweiterten Stile der Liste gelegentlich neu. Ohne sie zeichnet die Liste jede Zeile
+			// sichtbar Schritt für Schritt (beim Überfahren kurz nur der Hintergrund: Flackern).
+			if(m_lv.IsHandleCreated && !NativeMethods.HasListDoubleBuffer(m_lv))
+				NativeMethods.ListDoubleBuffer(m_lv);
 			// Andere Plugins können sich ebenfalls ins Zeichnen der Liste einhängen und dort Windows
 			// zeichnen lassen. Die eigenen Behandler deshalb ans Ende der Reihe stellen – der letzte
 			// entscheidet, ob Windows zeichnet.
@@ -302,7 +307,7 @@ namespace FluentTheme
 			// Windows beim Überfahren manchmal nur diesen Schritt neu, die Zeile bliebe leer.
 			if((m_p == null) || (m_lv.View != View.Details)) { e.DrawDefault = true; return; }
 			// Immer ausdrücklich setzen (siehe OnDrawColumnHeader)
-			e.DrawDefault = !PaintRow(e.Graphics, e.Item, e.ItemIndex);
+			e.DrawDefault = !PaintRowBuffered(e.Graphics, e.Item, e.ItemIndex);
 		}
 
 		private bool m_rowDefault; // Zeile konnte nicht gezeichnet werden: Windows zeichnet alle Spalten
@@ -317,8 +322,65 @@ namespace FluentTheme
 				e.DrawDefault = m_rowDefault;
 				return;
 			}
-			m_rowDefault = !PaintRow(e.Graphics, e.Item, e.ItemIndex);
+			m_rowDefault = !PaintRowBuffered(e.Graphics, e.Item, e.ItemIndex);
 			e.DrawDefault = m_rowDefault;
+		}
+
+		// Versatz für GDI-Aufrufe (Text, Symbole aus der Bildliste), die die Verschiebung der
+		// Graphics im Zeilenpuffer nicht kennen
+		private int m_gdiDx, m_gdiDy;
+
+		/// <summary>Zeile erst vollständig in ein Zwischenbild zeichnen und dann in einem Schritt auf
+		/// den Bildschirm bringen. Bleibt die Maus kurz auf einer Zeile, zeichnet die Liste sie
+		/// (wegen der Tooltips von KeePass) außerhalb ihrer Doppelpufferung neu; dann war kurz nur
+		/// der Hintergrund zu sehen, ohne Symbol und Text – die Zellen flackerten.</summary>
+		private bool PaintRowBuffered(Graphics g, ListViewItem item, int itemIndex)
+		{
+			Rectangle r;
+			try { r = item.Bounds; }
+			catch(Exception) { return PaintRow(g, item, itemIndex); }
+			if((r.Width <= 0) || (r.Height <= 0) || (r.Width > 16000) || (r.Height > 2000))
+				return PaintRow(g, item, itemIndex);
+
+			try
+			{
+				// Puffer von WinForms (wie bei doppelt gepufferten Steuerelementen): bildschirmgleiches
+				// Format, damit Text (ClearType) und Symbole (Alphakanal) aussehen wie direkt
+				// gezeichnet. Seine Graphics ist um -r.X/-r.Y verschoben; GDI-Aufrufe (Text, Bildliste)
+				// kennen das nicht und bekommen den Versatz über m_gdiDx/m_gdiDy.
+				using(BufferedGraphics buf = BufferedGraphicsManager.Current.Allocate(g, r))
+				{
+					bool ok;
+					m_gdiDx = -r.X;
+					m_gdiDy = -r.Y;
+					try { ok = PaintRow(buf.Graphics, item, itemIndex); }
+					finally { m_gdiDx = 0; m_gdiDy = 0; }
+					if(!ok) return false;
+					buf.Render(g);
+					return true;
+				}
+			}
+			catch(Exception ex)
+			{
+				FluentThemeExt.Report(ex);
+				return PaintRow(g, item, itemIndex);
+			}
+		}
+
+		/// <summary>Rechteck für GDI-Aufrufe (TextRenderer), die die Verschiebung der Graphics im
+		/// Zwischenbild nicht kennen.</summary>
+		private Rectangle GdiRect(Rectangle r)
+		{
+			return new Rectangle(r.X + m_gdiDx, r.Y + m_gdiDy, r.Width, r.Height);
+		}
+
+		/// <summary>Im Zwischenbild ohne Übernahme des GDI+-Ausschnitts: Er liegt in unverschobenen
+		/// Koordinaten, der Text würde komplett weggeschnitten. Das Textrechteck begrenzt den Text
+		/// ohnehin auf die Zelle.</summary>
+		private TextFormatFlags GdiFlags(TextFormatFlags f)
+		{
+			if((m_gdiDx != 0) || (m_gdiDy != 0)) f &= ~TextFormatFlags.PreserveGraphicsClipping;
+			return f;
 		}
 
 		/// <summary>Ganze Zeile in einem Durchgang (Hintergrund + alle Spalten), damit beim
@@ -410,7 +472,8 @@ namespace FluentTheme
 						if((idx >= 0) && (idx < m_orig.Images.Count))
 						{
 							Size isz = m_orig.ImageSize;
-							m_orig.Draw(g, tx, cell.Top + (cell.Height - isz.Height) / 2, idx);
+							// Bildliste zeichnet per GDI und kennt die Verschiebung der Graphics nicht
+							m_orig.Draw(g, tx + m_gdiDx, cell.Top + (cell.Height - isz.Height) / 2 + m_gdiDy, idx);
 							tx += isz.Width + D(8);
 						}
 					}
@@ -434,13 +497,13 @@ namespace FluentTheme
 							Rectangle rb = new Rectangle(bx, cell.Top + (cell.Height - bh) / 2, bw, bh);
 							Gfx.Fill(g, rb, bh / 2, Palette.Blend(bg, badgeColor, m_p.Dark ? 0.28 : 0.16));
 							Color btc = (m_p.Dark ? badgeColor : Palette.Blend(badgeColor, Color.Black, 0.1));
-							TextRenderer.DrawText(g, badge, m_badgeFont, rb, btc, TextFormatFlags.HorizontalCenter |
+							TextRenderer.DrawText(g, badge, m_badgeFont, GdiRect(rb), btc, TextFormatFlags.HorizontalCenter |
 								TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
 							textRight = bx - D(2);
 						}
 					}
 					Rectangle tr = new Rectangle(tx, cell.Top, Math.Max(0, textRight - tx), cell.Height);
-					TextRenderer.DrawText(g, text, f, tr, fc, TfCell);
+					TextRenderer.DrawText(g, text, f, GdiRect(tr), fc, GdiFlags(TfCell));
 
 					g.Restore(st);
 				}
@@ -619,6 +682,20 @@ namespace FluentTheme
 
 			protected override void WndProc(ref Message m)
 			{
+				// Zeilen nicht vorab löschen (jede Zeile füllt ihren Hintergrund in PaintRow selbst), nur
+				// die Flächen außerhalb der Zeilen. Das Löschen landete sofort auf dem Bildschirm: Beim
+				// Überfahren war eine Zeile kurz leer, bevor sie neu gezeichnet wurde (Flackern).
+				if((m.Msg == WM_ERASEBKGND) && m_owner.m_attached && (m_owner.m_p != null) &&
+					(m_owner.m_lv.View == View.Details) && (m.WParam != IntPtr.Zero))
+				{
+					try
+					{
+						EraseOutsideRows(m.WParam);
+						m.Result = new IntPtr(1);
+						return;
+					}
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+				}
 				// Gruppenüberschriften (Suchergebnisse) selbst zeichnen
 				if((m.Msg == WM_REFLECT_NOTIFY) && (m.LParam != IntPtr.Zero))
 				{
@@ -631,6 +708,7 @@ namespace FluentTheme
 				catch(Exception ex) { FluentThemeExt.Report(ex); }
 			}
 
+			private const int WM_ERASEBKGND = 0x0014;
 			private const int WM_REFLECT_NOTIFY = 0x204E; // von WinForms an die Liste zurückgereichtes WM_NOTIFY
 			private const int NM_CUSTOMDRAW = -12;
 			private const int CDDS_PREPAINT = 0x0001;
@@ -718,6 +796,32 @@ namespace FluentTheme
 					if((s_groupId != null) && (Convert.ToInt32(s_groupId.GetValue(grp, null)) == id)) return grp.Header;
 				}
 				return string.Empty;
+			}
+
+			/// <summary>Nur die Flächen löschen, die keine Zeile selbst füllt: rechts neben den Spalten
+			/// und unter dem letzten Eintrag (bzw. alles, wenn die Liste leer ist).</summary>
+			private void EraseOutsideRows(IntPtr hdc)
+			{
+				ListView lv = m_owner.m_lv;
+				Size cs = lv.ClientSize;
+				using(Graphics g = Graphics.FromHdc(hdc))
+				using(SolidBrush b = new SolidBrush(m_owner.m_p.Pane))
+				{
+					int n = lv.Items.Count;
+					if((n == 0) || (lv.ShowGroups && (lv.Groups.Count > 0)))
+					{
+						// leer oder Gruppenansicht (Überschriften zwischen den Zeilen): wie bisher ganz
+						g.FillRectangle(b, 0, 0, cs.Width, cs.Height);
+						return;
+					}
+					int top = (lv.TopItem != null) ? lv.TopItem.Index : 0;
+					Rectangle first = lv.GetItemRect(top);
+					Rectangle last = lv.GetItemRect(n - 1);
+					// rechts neben der letzten Spalte
+					if(first.Right < cs.Width) g.FillRectangle(b, first.Right, 0, cs.Width - first.Right, cs.Height);
+					// unter dem letzten Eintrag
+					if(last.Bottom < cs.Height) g.FillRectangle(b, 0, last.Bottom, cs.Width, cs.Height - last.Bottom);
+				}
 			}
 
 			private void Paint()

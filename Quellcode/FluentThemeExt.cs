@@ -38,6 +38,9 @@ namespace FluentTheme
 		private const string CfgMoreLinks = "FluentTheme.FieldLinksMoreSchemes";
 		private const string CfgMoreProps = "FluentTheme.DetailsMoreProperties";
 		private const string CfgDisabled = "FluentTheme.Disabled";
+		// Höhe der Detailansicht, die der Benutzer zuletzt selbst eingestellt hat (Trennlinie
+		// gezogen), in Pixeln bei 100 %; gilt nach dem Öffnen und Entsperren
+		private const string CfgUserDetailsH = "FluentTheme.DetailsUserHeight";
 		private const string CfgLanguage = "FluentTheme.Language"; // "" = automatisch, "de", "en"
 
 		/// <summary>Design ausgeschaltet: Das Plugin verändert nichts, es bietet nur den Menüpunkt
@@ -90,6 +93,9 @@ namespace FluentTheme
 		private DetailsPanel m_details;
 		private SplitContainer m_detailsSplit;
 		private bool m_fitting;
+		private bool m_userSplit; // Trennlinie wird gerade vom Benutzer gezogen
+		private bool m_restorePending; // Wiederherstellen der Wunschhöhe ist schon eingeplant
+		private bool m_hadEntry; // Detailansicht zeigte beim letzten Abgleich einen Eintrag
 		private CardFrame m_treeCard;
 		private CardFrame m_listCard;
 		private readonly MenuStyler m_menus = new MenuStyler();
@@ -227,7 +233,12 @@ namespace FluentTheme
 						m_host.CustomConfig.SetString(CfgColumns, m_details.ColumnRatios);
 					};
 					m_detailsSplit = FindDetailsSplit();
-					if(m_detailsSplit != null) m_detailsSplit.SizeChanged += OnDetailsSplitSizeChanged;
+					if(m_detailsSplit != null)
+					{
+						m_detailsSplit.SizeChanged += OnDetailsSplitSizeChanged;
+						m_detailsSplit.SplitterMoving += OnDetailsSplitterMoving;
+						m_detailsSplit.SplitterMoved += OnDetailsSplitterMoved;
+					}
 				}
 
 				// Dezente, schmale Scrollleisten statt der breiten grauen
@@ -248,6 +259,7 @@ namespace FluentTheme
 
 				SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 				m_host.MainWindow.FileClosed += OnFileClosed;
+				m_host.MainWindow.FileOpened += OnFileOpened;
 
 				m_timer = new Timer();
 				m_timer.Interval = 400;
@@ -275,6 +287,7 @@ namespace FluentTheme
 			{
 				SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
 				m_host.MainWindow.FileClosed -= OnFileClosed;
+				m_host.MainWindow.FileOpened -= OnFileOpened;
 				if(m_timer != null)
 				{
 					m_timer.Stop();
@@ -307,6 +320,8 @@ namespace FluentTheme
 				if(m_detailsSplit != null)
 				{
 					m_detailsSplit.SizeChanged -= OnDetailsSplitSizeChanged;
+					m_detailsSplit.SplitterMoving -= OnDetailsSplitterMoving;
+					m_detailsSplit.SplitterMoved -= OnDetailsSplitterMoved;
 					m_detailsSplit = null;
 				}
 				if(m_details != null)
@@ -396,6 +411,68 @@ namespace FluentTheme
 			try
 			{
 				if(m_details != null) m_details.ClearEntry();
+			}
+			catch(Exception ex) { Report(ex); }
+		}
+
+		/// <summary>Datenbank geöffnet oder entsperrt: Es ist noch kein Eintrag ausgewählt. Die
+		/// Detailansicht bekommt dann die Höhe, die der Benutzer zuletzt selbst eingestellt hat,
+		/// statt die Höhe des zuletzt angezeigten Eintrags zu behalten. Ebenso, sobald kein Eintrag
+		/// mehr ausgewählt ist (OnEntrySelectionChanged).</summary>
+		private void OnFileOpened(object sender, FileOpenedEventArgs e)
+		{
+			try
+			{
+				MainForm mf = m_host.MainWindow;
+				if((mf == null) || mf.IsDisposed || !mf.IsHandleCreated) return;
+				// erst nach dem Aufbau von Liste und Auswahl durch KeePass
+				ScheduleUserDetailsHeight();
+			}
+			catch(Exception ex) { Report(ex); }
+		}
+
+		private void RestoreUserDetailsHeight()
+		{
+			if(m_fitting || (m_details == null) || !m_details.Visible || !this.DetailsAutoHeight) return;
+			if(m_details.HasEntry) return; // KeePass hat schon einen Eintrag ausgewählt: FitDetails passt an
+			SplitContainer sc = m_detailsSplit;
+			if((sc == null) || sc.IsDisposed || (sc.Height <= 0)) return;
+			long saved = m_host.CustomConfig.GetLong(CfgUserDetailsH, 0);
+			if(saved <= 0) return; // noch nie selbst eingestellt: Höhe bleibt
+
+			m_fitting = true;
+			try
+			{
+				int total = sc.Height - sc.SplitterWidth;
+				int want = D((int)Math.Min(saved, 10000));
+				// Grenzen wie in FitDetails: Liste behält Platz, Detailansicht nicht zu klein
+				int maxH = Math.Min((total * 3) / 5, total - Math.Max(sc.Panel1MinSize, D(140)));
+				want = Math.Max(Math.Max(sc.Panel2MinSize, D(60)), Math.Min(want, maxH));
+				int dist = total - want;
+				if(dist < sc.Panel1MinSize) return;
+				if(Math.Abs(sc.SplitterDistance - dist) > 1) sc.SplitterDistance = dist;
+			}
+			catch(Exception ex) { Report(ex); }
+			finally { m_fitting = false; }
+		}
+
+		/// <summary>Nur bei einer Verschiebung durch den Benutzer (Maus oder Tastatur) meldet der
+		/// SplitContainer zuerst SplitterMoving.</summary>
+		private void OnDetailsSplitterMoving(object sender, SplitterCancelEventArgs e)
+		{
+			if(!m_fitting) m_userSplit = true;
+		}
+
+		private void OnDetailsSplitterMoved(object sender, SplitterEventArgs e)
+		{
+			if(!m_userSplit) return;
+			m_userSplit = false;
+			try
+			{
+				SplitContainer sc = m_detailsSplit;
+				if((sc == null) || sc.IsDisposed || (m_s <= 0)) return;
+				int h = sc.Height - sc.SplitterWidth - sc.SplitterDistance;
+				if(h > 0) m_host.CustomConfig.SetLong(CfgUserDetailsH, (long)Math.Round(h / m_s));
 			}
 			catch(Exception ex) { Report(ex); }
 		}
@@ -836,6 +913,9 @@ namespace FluentTheme
 				if(m_treeScroll != null) m_treeScroll.Sync();
 				if(m_listScroll != null) m_listScroll.Sync();
 				if(m_richScroll != null) m_richScroll.Sync();
+				// moderne Detailansicht ebenfalls: sonst blieb z. B. nach dem Entsperren der Schieber
+				// stehen, obwohl die Ansicht leer ist („Kein Eintrag ausgewählt“)
+				if(m_detailsScroll != null) m_detailsScroll.Sync();
 				if(this.ModernIcons)
 				{
 					// KeePass tauscht manche Symbole selbst aus (z. B. Speichern) - wieder ersetzen
@@ -848,7 +928,13 @@ namespace FluentTheme
 						kv.Key.Image = want;
 					}
 				}
-				if((m_details != null) && m_details.Visible) m_details.RefreshIfChanged(false);
+				if((m_details != null) && m_details.Visible)
+				{
+					m_details.RefreshIfChanged(false);
+					// fängt auch Abwahlen ohne Auswahl-Ereignis ab: KeePass leert die Liste z. B.
+					// beim Gruppenwechsel, und ListView meldet das nicht als Auswahländerung
+					AfterDetailsRefresh();
+				}
 				UpdateCardHeaders();
 			}
 			catch(Exception ex) { Report(ex); }
@@ -1084,9 +1170,39 @@ namespace FluentTheme
 		{
 			try
 			{
-				if((m_details != null) && m_details.Visible) m_details.RefreshIfChanged(false);
+				if((m_details != null) && m_details.Visible)
+				{
+					m_details.RefreshIfChanged(false);
+					// kein Eintrag (mehr) ausgewählt: Wunschhöhe wiederherstellen, verzögert und nur
+					// einmal, weil KeePass die Auswahl beim Neuaufbau der Liste mehrfach meldet
+					if(!m_details.HasEntry) ScheduleUserDetailsHeight();
+					m_hadEntry = m_details.HasEntry;
+				}
 			}
 			catch(Exception ex) { Report(ex); }
+		}
+
+		/// <summary>Nach einem Abgleich der Detailansicht: War eben noch ein Eintrag zu sehen und
+		/// jetzt keiner mehr, die Wunschhöhe wiederherstellen.</summary>
+		private void AfterDetailsRefresh()
+		{
+			bool has = m_details.HasEntry;
+			if(m_hadEntry && !has) ScheduleUserDetailsHeight();
+			m_hadEntry = has;
+		}
+
+		private void ScheduleUserDetailsHeight()
+		{
+			if(m_restorePending) return;
+			MainForm mf = m_host.MainWindow;
+			if((mf == null) || mf.IsDisposed || !mf.IsHandleCreated) return;
+			m_restorePending = true;
+			mf.BeginInvoke(new MethodInvoker(delegate
+			{
+				m_restorePending = false;
+				try { RestoreUserDetailsHeight(); }
+				catch(Exception ex) { Report(ex); }
+			}));
 		}
 
 		private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)

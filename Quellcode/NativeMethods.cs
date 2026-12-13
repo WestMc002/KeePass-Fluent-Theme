@@ -66,6 +66,7 @@ namespace FluentTheme
 
 		private const int LVM_GETHEADER = 0x101F;
 		private const int LVM_SETEXTENDEDLISTVIEWSTYLE = 0x1036;
+		private const int LVM_GETEXTENDEDLISTVIEWSTYLE = 0x1037;
 		private const int LVS_EX_DOUBLEBUFFER = 0x10000;
 		private const int TVM_SETEXTENDEDSTYLE = 0x112C;
 		private const int TVS_EX_DOUBLEBUFFER = 0x0004;
@@ -294,6 +295,13 @@ namespace FluentTheme
 			if((lv == null) || !lv.IsHandleCreated) return;
 			SendMessage(lv.Handle, LVM_SETEXTENDEDLISTVIEWSTYLE, new IntPtr(LVS_EX_DOUBLEBUFFER),
 				new IntPtr(LVS_EX_DOUBLEBUFFER));
+		}
+
+		internal static bool HasListDoubleBuffer(ListView lv)
+		{
+			if((lv == null) || !lv.IsHandleCreated) return true;
+			long ex = SendMessage(lv.Handle, LVM_GETEXTENDEDLISTVIEWSTYLE, IntPtr.Zero, IntPtr.Zero).ToInt64();
+			return ((ex & LVS_EX_DOUBLEBUFFER) != 0);
 		}
 
 		internal static void TreeDoubleBuffer(TreeView tv)

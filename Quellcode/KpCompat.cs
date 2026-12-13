@@ -319,6 +319,12 @@ namespace FluentTheme
 			bool done = false;
 			bool created = false;
 			bool replaced = false;
+			// Export bis zum Ende (auch während der Rückfrage) als aktiv kennzeichnen: Die
+			// Startbereinigung einer anderen KeePass-Instanz überspringt ihn dann unabhängig vom Alter
+			// der Hilfsdatei. Vor dem Vormerken anlegen, damit es keinen Moment ohne Kennzeichen gibt.
+			// Scheitert das, bricht der Export hier ab (Meldung beim Aufrufer), bevor eine
+			// Klartextdatei entsteht.
+			System.Threading.Mutex active = CreateActiveMark(tmp);
 			try
 			{
 				data = pb.ReadData();
@@ -372,7 +378,51 @@ namespace FluentTheme
 					catch(Exception ex) { FluentThemeExt.Report(ex); }
 				}
 				if(gone || !created) RemovePending(tmp);
+				if(active != null)
+				{
+					try { active.ReleaseMutex(); }
+					catch(Exception) { }
+					active.Close();
+				}
 			}
+		}
+
+		/// <summary>Name des Kennzeichens für einen laufenden Export (je Hilfsdatei, über alle
+		/// Sitzungen); enthält nur den zufälligen Dateinamen, keinen Pfad.</summary>
+		private static string ActiveMarkName(string tmp)
+		{
+			return @"Global\KeePass-Fluent-Theme-Export-" + Path.GetFileNameWithoutExtension(tmp);
+		}
+
+		/// <summary>Kennzeichen anlegen und halten. Wirft, wenn das nicht gelingt oder der Name schon
+		/// vergeben ist: Ohne Kennzeichen könnte eine andere Instanz die Hilfsdatei während der
+		/// Rückfrage löschen, deshalb wird dann nicht exportiert.</summary>
+		private static System.Threading.Mutex CreateActiveMark(string tmp)
+		{
+			bool createdNew;
+			System.Threading.Mutex m = new System.Threading.Mutex(true, ActiveMarkName(tmp), out createdNew);
+			if(!createdNew)
+			{
+				m.Close();
+				throw new IOException("Kennzeichen für den Export ist schon vergeben.");
+			}
+			return m;
+		}
+
+		/// <summary>Läuft der Export dieser Hilfsdatei gerade (in irgendeiner KeePass-Instanz)?
+		/// Im Zweifel ja: dann bleibt die Datei für den nächsten Start.</summary>
+		private static bool IsExportActive(string tmp)
+		{
+			try
+			{
+				using(System.Threading.Mutex m = System.Threading.Mutex.OpenExisting(ActiveMarkName(tmp)))
+				{
+					return true;
+				}
+			}
+			catch(System.Threading.WaitHandleCannotBeOpenedException) { return false; }
+			catch(UnauthorizedAccessException) { return true; } // vorhanden, gehört jemand anderem
+			catch(Exception) { return true; }
 		}
 
 		private const string TmpPrefix = "~FluentTheme-";
@@ -626,6 +676,9 @@ namespace FluentTheme
 						// erreichbar oder der Zugriff verweigert, bleibt der Eintrag für den nächsten Start
 						FilePresence fp = ProbeFile(p);
 						if(fp == FilePresence.Missing) { done.Add(p); continue; }
+						// Export läuft noch (z. B. wartet er auf die Rückfrage zum Ersetzen): nie löschen,
+						// egal wie alt die Hilfsdatei ist
+						if(IsExportActive(p)) continue;
 						if(fp == FilePresence.Unknown) continue;
 						FileInfo fi = new FileInfo(p);
 						if((fi.Attributes & FileAttributes.ReparsePoint) != 0) { done.Add(p); continue; }

@@ -45,6 +45,21 @@ namespace FluentTheme
 		private const int SB_THUMBTRACK = 5;
 		private const int SB_ENDSCROLL = 8;
 		private const int LVM_SCROLL = 0x1014;
+		private const int GWL_STYLE = -16;
+		private const int WS_VSCROLL = 0x00200000;
+		private const int WS_HSCROLL = 0x00100000;
+
+		[DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+		private const uint RDW_INVALIDATE = 0x0001;
+		private const uint RDW_ERASE = 0x0004;
+		private const uint RDW_ALLCHILDREN = 0x0080;
+		private const uint RDW_FRAME = 0x0400;
+
+		[DllImport("user32.dll")]
+		private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
 		private const int EM_GETSCROLLPOS = 0x0400 + 221;
 		private const int EM_SETSCROLLPOS = 0x0400 + 222;
 
@@ -356,8 +371,12 @@ namespace FluentTheme
 			SCROLLINFO si = Read(SB_VERT);
 			SCROLLINFO hi = Read(SB_HORZ);
 
-			bool vis = Needed(si);
-			bool hvis = Needed(hi);
+			// Zählt nur, wenn Windows die Leiste auch zeigt: Blendet ein Steuerelement seine Leiste
+			// aus (z. B. die Detailansicht nach dem Sperren: „Kein Eintrag ausgewählt“), bleiben
+			// Bereich und Seitengröße oft auf dem alten Stand stehen
+			int style = GetWindowLong(m_target.Handle, GWL_STYLE);
+			bool vis = (Needed(si) && ((style & WS_VSCROLL) != 0));
+			bool hvis = (Needed(hi) && ((style & WS_HSCROLL) != 0));
 			bool changed = Differs(si, m_info);
 			bool hchanged = Differs(hi, m_hinfo);
 			m_info = si;
@@ -393,6 +412,12 @@ namespace FluentTheme
 				m_sbVisible = vis;
 				m_hVisible = hvis;
 				DoLayout();
+				// Größe des Ziels hat sich geändert: alles neu zeichnen, sonst bleiben am Rand Reste
+				// des vorherigen Inhalts stehen (z. B. nach dem Entsperren, wenn die Liste wieder
+				// eine Leiste braucht)
+				RedrawWindow(m_target.Handle, IntPtr.Zero, IntPtr.Zero,
+					RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+				m_wrap.Invalidate(true);
 			}
 			if(changed) m_bar.Invalidate();
 			if(hchanged) m_hbar.Invalidate();
