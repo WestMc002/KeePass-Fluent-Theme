@@ -115,6 +115,8 @@ namespace FluentTheme
 			{ "Kompakt", "Compact" },
 			{ "Normal", "Normal" },
 			{ "Groß", "Large" },
+			{ "Sehr groß", "Extra large" },
+			{ "Symbolleiste", "Toolbar" },
 			{ "Moderne Detailansicht", "Modern entry details" },
 			{ "Höhe der Detailansicht automatisch anpassen", "Adjust height of entry details automatically" },
 			{ "Weitere Protokolle in Zusatzfeldern anklickbar (ftp, ssh …)", "More protocols clickable in additional fields (ftp, ssh …)" },

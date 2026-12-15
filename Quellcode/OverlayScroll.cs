@@ -115,7 +115,16 @@ namespace FluentTheme
 		// Zustand sonst endlos – KeePass reagiert dann nicht mehr (Issue #7).
 		private int m_flips;
 		private int m_lastFlip;
-		private int m_holdUntil;
+		// Erkanntes Hin und Her: Zustand festhalten, bis sich Größe oder Inhalt wirklich ändern
+		// (Issue #12: bis 1.66 ging es nach einer Sekunde weiter, die Liste flackerte ununterbrochen)
+		private bool m_locked;
+		private Size m_lockSize;
+		private int m_lockMax;
+		private int m_lockHMax;
+		// Diagnose für den Fehlerbericht (alle Leisten zusammen)
+		private static int s_flips;
+		private static int s_locks;
+		private static string s_lockName = string.Empty;
 		private SCROLLINFO m_info;
 		private SCROLLINFO m_hinfo;
 		private float m_s = 1f;
@@ -365,6 +374,17 @@ namespace FluentTheme
 			return ((a.nPos != b.nPos) || (a.nMax != b.nMax) || (a.nPage != b.nPage) || (a.nMin != b.nMin));
 		}
 
+		/// <summary>Kurzinfo für den Fehlerbericht, leer, solange nichts aufgefallen ist.</summary>
+		internal static string DiagInfo
+		{
+			get
+			{
+				if(s_flips == 0) return string.Empty;
+				return "Bildlaufleisten: " + s_flips.ToString() + " Wechsel" + ((s_locks > 0) ?
+					(", " + s_locks.ToString() + "x festgehalten (zuletzt " + s_lockName + ")") : string.Empty);
+			}
+		}
+
 		public void Sync()
 		{
 			if(!m_target.IsHandleCreated) return;
@@ -383,41 +403,55 @@ namespace FluentTheme
 			m_hinfo = hi;
 			if((vis != m_sbVisible) || (hvis != m_hVisible))
 			{
-				int now = Environment.TickCount;
-				if(unchecked(now - m_holdUntil) < 0)
+				if(m_locked)
 				{
-					// Zustand vorübergehend festgehalten (siehe unten): nur neu zeichnen
-					if(changed) m_bar.Invalidate();
-					if(hchanged) m_hbar.Invalidate();
-					return;
-				}
-				m_flips = ((unchecked(now - m_lastFlip) < 400) ? (m_flips + 1) : 0);
-				m_lastFlip = now;
-				if(m_flips >= 6)
-				{
-					// Hört nicht auf: beide Leisten ausblenden (alles bleibt erreichbar) und den
-					// Zustand eine Sekunde lang nicht mehr ändern
-					vis = true;
-					hvis = true;
-					m_holdUntil = unchecked(now + 1000);
+					if((m_wrap.ClientSize == m_lockSize) && (si.nMax == m_lockMax) && (hi.nMax == m_lockHMax))
+					{
+						// festgehalten: nur die Schieber neu zeichnen
+						if(changed) m_bar.Invalidate();
+						if(hchanged) m_hbar.Invalidate();
+						return;
+					}
+					m_locked = false;
 					m_flips = 0;
 				}
-				else if(m_flips >= 3)
+				int now = Environment.TickCount;
+				++s_flips;
+				m_flips = ((unchecked(now - m_lastFlip) < 1000) ? (m_flips + 1) : 0);
+				m_lastFlip = now;
+				if(m_flips >= 3)
 				{
 					// Hin und Her erkannt: senkrechte Leiste behalten, waagerechte nur, wenn beide
-					// Zustände sie brauchen – das ist in diesem Fall stabil
+					// Zustände sie brauchen – das ist in diesem Fall stabil. Der Zustand bleibt, bis
+					// sich die Größe der Fläche oder der Inhalt (Bereich der Leisten) ändert.
 					vis = (vis || m_sbVisible);
 					hvis = (hvis && m_hVisible);
+					m_locked = true;
+					m_lockSize = m_wrap.ClientSize;
+					m_lockMax = si.nMax;
+					m_lockHMax = hi.nMax;
+					m_flips = 0;
+					++s_locks;
+					s_lockName = (string.IsNullOrEmpty(m_target.Name) ? m_target.GetType().Name : m_target.Name);
 				}
+				bool barsChanged = ((vis != m_sbVisible) || (hvis != m_hVisible));
 				m_sbVisible = vis;
 				m_hVisible = hvis;
-				DoLayout();
-				// Größe des Ziels hat sich geändert: alles neu zeichnen, sonst bleiben am Rand Reste
-				// des vorherigen Inhalts stehen (z. B. nach dem Entsperren, wenn die Liste wieder
-				// eine Leiste braucht)
-				RedrawWindow(m_target.Handle, IntPtr.Zero, IntPtr.Zero,
-					RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
-				m_wrap.Invalidate(true);
+				if(barsChanged)
+				{
+					Rectangle before = m_target.Bounds;
+					DoLayout();
+					// Nur wenn sich die Größe des Ziels wirklich geändert hat, alles neu zeichnen
+					// (sonst bleiben am Rand Reste des vorherigen Inhalts stehen, z. B. nach dem
+					// Entsperren). Ohne Größenänderung genügt es, die Leisten zu zeichnen.
+					if(m_target.Bounds != before)
+					{
+						RedrawWindow(m_target.Handle, IntPtr.Zero, IntPtr.Zero,
+							RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+						m_wrap.Invalidate(true);
+					}
+					else m_wrap.Invalidate(false);
+				}
 			}
 			if(changed) m_bar.Invalidate();
 			if(hchanged) m_hbar.Invalidate();

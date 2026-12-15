@@ -25,6 +25,7 @@ namespace FluentTheme
 		private const string CfgMode = "FluentTheme.Mode";
 		private const string CfgAccent = "FluentTheme.Accent";
 		private const string CfgRowHeight = "FluentTheme.RowHeight";
+		private const string CfgToolbarSize = "FluentTheme.ToolbarSize"; // 0 = normal, 1 = groß, 2 = sehr groß
 		private const string CfgDetails = "FluentTheme.ModernDetails";
 		private const string CfgHover = "FluentTheme.ListHover";
 		private const string CfgIcons = "FluentTheme.ModernIcons";
@@ -378,6 +379,16 @@ namespace FluentTheme
 			}
 		}
 
+		/// <summary>Größe der Symbolleiste (Issue #13): 0 = Normal, 1 = Groß, 2 = Sehr groß.</summary>
+		private int ToolbarSize
+		{
+			get
+			{
+				long v = m_host.CustomConfig.GetLong(CfgToolbarSize, 0);
+				return (int)Math.Max(0, Math.Min(2, v));
+			}
+		}
+
 		private bool ModernDetails
 		{
 			get { return m_host.CustomConfig.GetBool(CfgDetails, true); }
@@ -640,13 +651,19 @@ namespace FluentTheme
 			}
 			if(tb == null) return;
 
-			int isz = D(16);
+			// Symbole 16 / 20 / 24 und größere Klickfläche (Touch), je × Skalierung
+			int lvl = this.ToolbarSize;
+			int isz = D(16 + (4 * lvl));
+			int padH = D(2 + (2 * lvl));
+			int padV = D(3 * lvl);
+			float stroke = Math.Max(1.3f, 1.5f * m_s * ((16 + (4 * lvl)) / 16f));
 			bool modern = this.ModernIcons;
 			tb.SuspendLayout();
 			try
 			{
 				tb.GripStyle = ToolStripGripStyle.Hidden;
-				// Höhe der Leiste nicht verändern (sonst überdeckt die Tab-Leiste die Symbole)
+				// Höhe der Leiste ergibt sich aus den Knöpfen; danach ordnet das Hauptfenster neu an
+				// (siehe unten), sonst überdeckt die Tab-Leiste die Symbole
 				tb.Padding = new Padding(D(6), 0, D(10), 0);
 				tb.ImageScalingSize = new Size(isz, isz);
 
@@ -670,7 +687,7 @@ namespace FluentTheme
 					if(!m_origImages.ContainsKey(it)) m_origImages[it] = it.Image;
 					if(modern)
 					{
-						Image gen = IconFactory.Create(kind, isz, m_p.Text, Math.Max(1.3f, 1.5f * m_s));
+						Image gen = IconFactory.Create(kind, isz, m_p.Text, stroke);
 						m_genImages[it] = gen;
 						if(kind == "save")
 						{
@@ -693,7 +710,7 @@ namespace FluentTheme
 						it.Image = m_origImages[it];
 						it.ImageScaling = ToolStripItemImageScaling.SizeToFit;
 					}
-					it.Padding = new Padding(D(2), 0, D(2), 0);
+					it.Padding = new Padding(padH, padV, padH, padV);
 					it.Margin = ((kind == "close") ? new Padding(0, D(1), D(8), D(1)) :
 						new Padding(0, D(1), 0, D(1)));
 				}
@@ -716,6 +733,16 @@ namespace FluentTheme
 					it.AutoSize = false;
 					it.Size = sz;
 				}
+			}
+			catch(Exception ex) { Report(ex); }
+
+			// Höhe der Leiste kann sich geändert haben: Tab-Leiste und Inhalt darunter neu anordnen
+			try
+			{
+				Control host = tb.Parent;
+				if(host != null) host.PerformLayout();
+				Form mf = m_host.MainWindow;
+				if((mf != null) && (mf != host)) mf.PerformLayout();
 			}
 			catch(Exception ex) { Report(ex); }
 		}
@@ -1301,6 +1328,19 @@ namespace FluentTheme
 			miRows.DropDownItems.Add(miR32);
 			root.DropDownItems.Add(miRows);
 
+			// Größe der Symbolleiste (Issue #13, z. B. für Touch)
+			ToolStripMenuItem miTb = new ToolStripMenuItem(L.T("Symbolleiste"));
+			ToolStripMenuItem miTb0 = new ToolStripMenuItem(L.T("Normal"));
+			miTb0.Click += delegate { SetToolbarSize(0); };
+			ToolStripMenuItem miTb1 = new ToolStripMenuItem(L.T("Groß"));
+			miTb1.Click += delegate { SetToolbarSize(1); };
+			ToolStripMenuItem miTb2 = new ToolStripMenuItem(L.T("Sehr groß"));
+			miTb2.Click += delegate { SetToolbarSize(2); };
+			miTb.DropDownItems.Add(miTb0);
+			miTb.DropDownItems.Add(miTb1);
+			miTb.DropDownItems.Add(miTb2);
+			root.DropDownItems.Add(miTb);
+
 			root.DropDownItems.Add(new ToolStripSeparator());
 			ToolStripMenuItem miDetails = new ToolStripMenuItem(L.T("Moderne Detailansicht"));
 			miDetails.Click += delegate
@@ -1434,7 +1474,7 @@ namespace FluentTheme
 				// Kürzen auszuprobieren
 				if((Control.ModifierKeys & Keys.Shift) == Keys.Shift) AddTestError();
 				string rep = ((s_lastError ?? string.Empty) + Environment.NewLine + s_toolbarInfo +
-					Environment.NewLine + MenuStyler.MoveInfo).Trim();
+					Environment.NewLine + MenuStyler.MoveInfo + Environment.NewLine + DiagInfo).Trim();
 				if(rep.Length == 0) return;
 				// Erst anzeigen, dann kopieren: Pfade und Namen sind standardmäßig gekürzt
 				if(!ReportDialog.ShowFor(m_host.MainWindow, m_p, rep)) return;
@@ -1473,6 +1513,10 @@ namespace FluentTheme
 				miR24.Checked = (rh == 24);
 				miR28.Checked = (rh == 28);
 				miR32.Checked = (rh == 32);
+				int tbs = this.ToolbarSize;
+				miTb0.Checked = (tbs == 0);
+				miTb1.Checked = (tbs == 1);
+				miTb2.Checked = (tbs == 2);
 
 				miDetails.Checked = this.ModernDetails;
 				miAutoH.Checked = this.DetailsAutoHeight;
@@ -1494,7 +1538,8 @@ namespace FluentTheme
 				string lang = this.LanguageSetting;
 				foreach(ToolStripMenuItem mi in langItems) mi.Checked = string.Equals((string)mi.Tag, lang, StringComparison.Ordinal);
 				miErr.Enabled = (!string.IsNullOrEmpty(s_lastError) || (s_toolbarInfo.Length > 0) ||
-					(MenuStyler.MoveInfo.Length > 0) || ((Control.ModifierKeys & Keys.Shift) == Keys.Shift));
+					(MenuStyler.MoveInfo.Length > 0) || (DiagInfo.Length > 0) ||
+					((Control.ModifierKeys & Keys.Shift) == Keys.Shift));
 			};
 
 			return root;
@@ -1580,6 +1625,25 @@ namespace FluentTheme
 		private void SetAccent(string hex)
 		{
 			m_host.CustomConfig.SetString(CfgAccent, hex ?? string.Empty);
+			ApplyAll();
+		}
+
+		/// <summary>Diagnose zu Bildlaufleisten und Doppelpufferung (Issue #12) für den Fehlerbericht.</summary>
+		private static string DiagInfo
+		{
+			get
+			{
+				string a = OverlayScroll.DiagInfo;
+				string b = EntryListPainter.DiagInfo;
+				if(a.Length == 0) return b;
+				if(b.Length == 0) return a;
+				return a + Environment.NewLine + b;
+			}
+		}
+
+		private void SetToolbarSize(int v)
+		{
+			m_host.CustomConfig.SetLong(CfgToolbarSize, v);
 			ApplyAll();
 		}
 

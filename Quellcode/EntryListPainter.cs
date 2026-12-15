@@ -34,6 +34,12 @@ namespace FluentTheme
 		private int m_expiryDays = 14;   // 0 = keine Ablauf-Badges
 		private Font m_badgeFont;
 		private EmptyAreaPainter m_empty;
+		// Doppelpufferung: wie oft neu gesetzt (Diagnose) und Schutz gegen einen Kreislauf, falls
+		// etwas anderes sie immer wieder abschaltet (Issue #12)
+		private static int s_dbSet;
+		private static bool s_dbGaveUp;
+		private int m_dbWindowStart;
+		private int m_dbWindowCount;
 
 		/// <summary>Einträge, die innerhalb dieser Anzahl Tage ablaufen, bekommen ein oranges Badge
 		/// (abgelaufene immer ein rotes). 0 = Badges aus.</summary>
@@ -177,6 +183,17 @@ namespace FluentTheme
 			m_lv.Invalidate();
 		}
 
+		/// <summary>Kurzinfo für den Fehlerbericht, leer, solange nichts aufgefallen ist.</summary>
+		internal static string DiagInfo
+		{
+			get
+			{
+				if((s_dbSet == 0) && !s_dbGaveUp) return string.Empty;
+				return "Doppelpufferung der Liste: " + s_dbSet.ToString() + "x neu gesetzt" +
+					(s_dbGaveUp ? ", danach aufgegeben (wird laufend abgeschaltet)" : string.Empty);
+			}
+		}
+
 		/// <summary>Wird regelmäßig aufgerufen, weil KeePass Liste und Symbole neu setzt.</summary>
 		public void EnsureState()
 		{
@@ -186,8 +203,19 @@ namespace FluentTheme
 			// Doppelpufferung prüfen und bei Bedarf wieder einschalten: KeePass bzw. WinForms setzen die
 			// erweiterten Stile der Liste gelegentlich neu. Ohne sie zeichnet die Liste jede Zeile
 			// sichtbar Schritt für Schritt (beim Überfahren kurz nur der Hintergrund: Flackern).
-			if(m_lv.IsHandleCreated && !NativeMethods.HasListDoubleBuffer(m_lv))
-				NativeMethods.ListDoubleBuffer(m_lv);
+			if(m_lv.IsHandleCreated && !s_dbGaveUp && !NativeMethods.HasListDoubleBuffer(m_lv))
+			{
+				// Mehr als 5-mal in 10 Sekunden: Es schaltet sie offenbar etwas laufend ab – dann nicht
+				// weiter dagegen ankämpfen, jedes Setzen zeichnet die Liste neu
+				int now = Environment.TickCount;
+				if(unchecked(now - m_dbWindowStart) > 10000) { m_dbWindowStart = now; m_dbWindowCount = 0; }
+				if(++m_dbWindowCount > 5) s_dbGaveUp = true;
+				else
+				{
+					NativeMethods.ListDoubleBuffer(m_lv);
+					++s_dbSet;
+				}
+			}
 			// Andere Plugins können sich ebenfalls ins Zeichnen der Liste einhängen und dort Windows
 			// zeichnen lassen. Die eigenen Behandler deshalb ans Ende der Reihe stellen – der letzte
 			// entscheidet, ob Windows zeichnet.
