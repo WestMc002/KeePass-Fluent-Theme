@@ -62,6 +62,10 @@ namespace FluentTheme
 		private ToolStripItem m_saveItem;  // Speichern-Knopf der Symbolleiste
 		private Image m_saveOff;           // graue Variante (keine Änderungen)
 		private TabControl m_tabs;
+		private int m_tbOrigH; // ursprüngliche Höhe der Symbolleiste (Issue #13)
+		// nur für den Fehlerbericht: Zustand der Symbolleiste, wenn sie vergrößert ist
+		private static ToolStrip s_tbRef;
+		private static int s_tbWant;
 		private TabStripPainter m_tabPainter;
 		private DialogStyler m_dialogs;
 		private OverlayScroll m_treeScroll;
@@ -658,9 +662,17 @@ namespace FluentTheme
 			int padV = D(3 * lvl);
 			float stroke = Math.Max(1.3f, 1.5f * m_s * ((16 + (4 * lvl)) / 16f));
 			bool modern = this.ModernIcons;
+			if(m_tbOrigH <= 0) m_tbOrigH = tb.Height; // Höhe von KeePass, vor jeder eigenen Änderung
 			tb.SuspendLayout();
 			try
 			{
+				// Knöpfe erst wieder frei bemessen lassen: Sie haben von der letzten Anordnung eine feste
+				// Größe (siehe unten). Sonst behält die Leiste beim Verkleinern die alte Höhe.
+				foreach(ToolStripItem it in tb.Items)
+				{
+					if((it is ToolStripSeparator) || (it is ToolStripControlHost)) continue;
+					if(IconFactory.KindFor(it.Name) != null) it.AutoSize = true;
+				}
 				tb.GripStyle = ToolStripGripStyle.Hidden;
 				// Höhe der Leiste ergibt sich aus den Knöpfen; danach ordnet das Hauptfenster neu an
 				// (siehe unten), sonst überdeckt die Tab-Leiste die Symbole
@@ -736,13 +748,27 @@ namespace FluentTheme
 			}
 			catch(Exception ex) { Report(ex); }
 
-			// Höhe der Leiste kann sich geändert haben: Tab-Leiste und Inhalt darunter neu anordnen
+			// Höhe der Leiste kann sich geändert haben (größer oder kleiner): Leiste neu bemessen, dann
+			// Tab-Leiste und Inhalt darunter neu anordnen
 			try
 			{
+				tb.PerformLayout();
+				// Um so viel erhöhen, wie die Knöpfe gewachsen sind (bei „Normal“ genau die Höhe von
+				// KeePass). Zusätzlich als Mindesthöhe, falls KeePass die Höhe selbst wieder setzt.
+				int want = m_tbOrigH + (isz - D(16)) + (2 * padV);
+				s_tbRef = tb;
+				s_tbWant = ((lvl > 0) ? want : 0);
+				if(m_tbOrigH > 0)
+				{
+					Size min = ((lvl > 0) ? new Size(0, want) : Size.Empty);
+					if(tb.MinimumSize != min) tb.MinimumSize = min;
+					if(!tb.AutoSize && (tb.Height != want)) tb.Height = want;
+				}
 				Control host = tb.Parent;
 				if(host != null) host.PerformLayout();
 				Form mf = m_host.MainWindow;
 				if((mf != null) && (mf != host)) mf.PerformLayout();
+				if(mf != null) mf.Invalidate(true);
 			}
 			catch(Exception ex) { Report(ex); }
 		}
@@ -1635,10 +1661,36 @@ namespace FluentTheme
 			{
 				string a = OverlayScroll.DiagInfo;
 				string b = EntryListPainter.DiagInfo;
-				if(a.Length == 0) return b;
-				if(b.Length == 0) return a;
-				return a + Environment.NewLine + b;
+				string c = ToolbarDiag();
+				string r = a;
+				if(b.Length > 0) r = ((r.Length > 0) ? (r + Environment.NewLine) : string.Empty) + b;
+				if(c.Length > 0) r = ((r.Length > 0) ? (r + Environment.NewLine) : string.Empty) + c;
+				return r;
 			}
+		}
+
+		/// <summary>Anordnung der vergrößerten Symbolleiste und ihrer Nachbarn (Issue #13).</summary>
+		private static string ToolbarDiag()
+		{
+			try
+			{
+				ToolStrip tb = s_tbRef;
+				if((tb == null) || tb.IsDisposed || (s_tbWant <= 0)) return string.Empty;
+				Control par = tb.Parent;
+				string s = "Symbolleiste: Soll " + s_tbWant.ToString() + ", Ist " + tb.Height.ToString() +
+					", AutoSize " + tb.AutoSize.ToString() + ", Dock " + tb.Dock.ToString() + ", Bounds " +
+					tb.Bounds.ToString() + ", Layout " + tb.LayoutStyle.ToString() + ", Eltern " +
+					((par != null) ? (par.GetType().Name + " \"" + par.Name + "\"") : "-");
+				if(par != null)
+				{
+					List<string> sib = new List<string>();
+					foreach(Control c in par.Controls)
+						sib.Add(c.GetType().Name + " \"" + c.Name + "\" " + c.Dock.ToString() + " " + c.Bounds.ToString());
+					s += Environment.NewLine + "  Nachbarn: " + string.Join("; ", sib.ToArray());
+				}
+				return s;
+			}
+			catch(Exception ex) { return "Symbolleiste: " + ex.Message; }
 		}
 
 		private void SetToolbarSize(int v)
