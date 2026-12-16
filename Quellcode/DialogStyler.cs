@@ -131,8 +131,98 @@ namespace FluentTheme
 			if(!m_styled.Add(f)) return;
 			f.Disposed += OnFormDisposed;
 			f.HandleCreated += OnFormHandleCreated;
+			HideUntilShown(f);
 			if(this.NormalFrames) NormalFrame(f);
 			ApplyForm(f);
+		}
+
+		private const int GWL_EXSTYLE_ = -20;
+		private const int WS_EX_LAYERED = 0x00080000;
+		private const uint LWA_ALPHA = 0x00000002;
+		private const uint RDW_UPDATENOW = 0x0100, RDW_ALLCHILDREN = 0x0080;
+		private const uint RDW_INVALIDATE = 0x0001, RDW_ERASE = 0x0004, RDW_FRAME = 0x0400;
+
+		[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+		private static extern int GetWindowLongEx(IntPtr hWnd, int nIndex);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+		private static extern int SetWindowLongEx(IntPtr hWnd, int nIndex, int dwNewLong);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern bool IsWindowVisible(IntPtr hWnd);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+		[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "RedrawWindow")]
+		private static extern bool RedrawNow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+		/// <summary>Dialog unsichtbar lassen, bis er fertig umgefärbt und gezeichnet ist. Windows zeigt
+		/// ihn sonst schon während des Aufbaus: kurz weiße bzw. leere Flächen (Issue #14). Sicherung:
+		/// spätestens nach einer Sekunde wird er auf jeden Fall sichtbar.</summary>
+		private void HideUntilShown(Form f)
+		{
+			try
+			{
+				// Nicht f.Visible prüfen: KeePass meldet den Dialog beim Laden, da ist Visible schon true,
+				// das Fenster aber noch nicht auf dem Bildschirm
+				if(!f.TopLevel || !f.IsHandleCreated || (f.Opacity < 1.0)) return;
+				IntPtr h = f.Handle;
+				if(IsWindowVisible(h)) return;
+				int ex = GetWindowLongEx(h, GWL_EXSTYLE_);
+				if((ex & WS_EX_LAYERED) != 0) return; // schon durchscheinend: nicht anfassen
+				SetWindowLongEx(h, GWL_EXSTYLE_, ex | WS_EX_LAYERED);
+				if(!SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA))
+				{
+					SetWindowLongEx(h, GWL_EXSTYLE_, ex);
+					return;
+				}
+
+				bool done = false;
+				Timer safety = new Timer();
+				EventHandler reveal = null;
+				reveal = delegate
+				{
+					if(done) return;
+					done = true;
+					safety.Stop();
+					safety.Dispose();
+					try
+					{
+						if(f.IsDisposed || !f.IsHandleCreated) return;
+						// Erst alles zeichnen lassen, dann in einem Schritt einblenden. Die Ebene bleibt
+						// (mit voller Deckkraft) erhalten: Sie zu entfernen, zeichnete das Fenster erneut.
+						RedrawNow(f.Handle, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME |
+							RDW_UPDATENOW | RDW_ALLCHILDREN);
+						SetLayeredWindowAttributes(f.Handle, 0, 255, LWA_ALPHA);
+					}
+					catch(Exception exR) { FluentThemeExt.Report(exR); }
+				};
+				safety.Interval = 1000;
+				safety.Tick += reveal;
+				safety.Start();
+				f.Shown += delegate
+				{
+					// Einblenden, sobald nach dem Anzeigen nichts mehr ansteht (Application.Idle): Dann hat
+					// KeePass auch die Felder gefüllt, die es erst danach setzt (z. B. Benutzername), und
+					// alles ist gezeichnet – ohne feste Wartezeit. Die Sicherung oben bleibt.
+					try
+					{
+						if(done || f.IsDisposed) return;
+						EventHandler idle = null;
+						idle = delegate
+						{
+							Application.Idle -= idle;
+							reveal(f, EventArgs.Empty);
+						};
+						Application.Idle += idle;
+						f.Disposed += delegate { Application.Idle -= idle; };
+					}
+					catch(Exception exS) { FluentThemeExt.Report(exS); reveal(f, EventArgs.Empty); }
+				};
+				f.Disposed += delegate { if(!done) { done = true; safety.Stop(); safety.Dispose(); } };
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
 		}
 
 		/// <summary>Dialoge von KeePass mit normalem Fensterrahmen statt festem Rahmen anzeigen, damit
