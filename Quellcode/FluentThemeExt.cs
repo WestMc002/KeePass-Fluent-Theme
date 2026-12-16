@@ -25,6 +25,7 @@ namespace FluentTheme
 		private const string CfgMode = "FluentTheme.Mode";
 		private const string CfgAccent = "FluentTheme.Accent";
 		private const string CfgRowHeight = "FluentTheme.RowHeight";
+		private const string CfgToolbarSize = "FluentTheme.ToolbarSize"; // 0 = normal, 1 = groß, 2 = sehr groß
 		private const string CfgDetails = "FluentTheme.ModernDetails";
 		private const string CfgHover = "FluentTheme.ListHover";
 		private const string CfgIcons = "FluentTheme.ModernIcons";
@@ -38,6 +39,9 @@ namespace FluentTheme
 		private const string CfgMoreLinks = "FluentTheme.FieldLinksMoreSchemes";
 		private const string CfgMoreProps = "FluentTheme.DetailsMoreProperties";
 		private const string CfgDisabled = "FluentTheme.Disabled";
+		// Höhe der Detailansicht, die der Benutzer zuletzt selbst eingestellt hat (Trennlinie
+		// gezogen), in Pixeln bei 100 %; gilt nach dem Öffnen und Entsperren
+		private const string CfgUserDetailsH = "FluentTheme.DetailsUserHeight";
 		private const string CfgLanguage = "FluentTheme.Language"; // "" = automatisch, "de", "en", "zh"
 
 		/// <summary>Design ausgeschaltet: Das Plugin verändert nichts, es bietet nur den Menüpunkt
@@ -58,11 +62,16 @@ namespace FluentTheme
 		private ToolStripItem m_saveItem;  // Speichern-Knopf der Symbolleiste
 		private Image m_saveOff;           // graue Variante (keine Änderungen)
 		private TabControl m_tabs;
+		private int m_tbOrigH; // ursprüngliche Höhe der Symbolleiste (Issue #13)
+		// nur für den Fehlerbericht: Zustand der Symbolleiste, wenn sie vergrößert ist
+		private static ToolStrip s_tbRef;
+		private static int s_tbWant;
 		private TabStripPainter m_tabPainter;
 		private DialogStyler m_dialogs;
 		private OverlayScroll m_treeScroll;
 		private OverlayScroll m_listScroll;
 		private OverlayScroll m_detailsScroll;
+		private OverlayScroll m_richScroll; // klassische Detailansicht (Issue #11)
 		private RichViewColors m_richColors; // klassische Detailansicht: Text- und Linkfarbe (Issue #11)
 		private Font m_menuBaseFont;
 		private Font m_menuBarFont;
@@ -89,6 +98,9 @@ namespace FluentTheme
 		private DetailsPanel m_details;
 		private SplitContainer m_detailsSplit;
 		private bool m_fitting;
+		private bool m_userSplit; // Trennlinie wird gerade vom Benutzer gezogen
+		private bool m_restorePending; // Wiederherstellen der Wunschhöhe ist schon eingeplant
+		private bool m_hadEntry; // Detailansicht zeigte beim letzten Abgleich einen Eintrag
 		private CardFrame m_treeCard;
 		private CardFrame m_listCard;
 		private readonly MenuStyler m_menus = new MenuStyler();
@@ -226,7 +238,12 @@ namespace FluentTheme
 						m_host.CustomConfig.SetString(CfgColumns, m_details.ColumnRatios);
 					};
 					m_detailsSplit = FindDetailsSplit();
-					if(m_detailsSplit != null) m_detailsSplit.SizeChanged += OnDetailsSplitSizeChanged;
+					if(m_detailsSplit != null)
+					{
+						m_detailsSplit.SizeChanged += OnDetailsSplitSizeChanged;
+						m_detailsSplit.SplitterMoving += OnDetailsSplitterMoving;
+						m_detailsSplit.SplitterMoved += OnDetailsSplitterMoved;
+					}
 				}
 
 				// Dezente, schmale Scrollleisten statt der breiten grauen
@@ -236,6 +253,9 @@ namespace FluentTheme
 					if((m_lv != null) && (m_lv.Parent != null)) m_listScroll = new OverlayScroll(m_lv);
 					// Detailansicht ebenfalls mit schmaler Leiste (Issue #10; vorher dunkle Windows-Leiste)
 					if((m_details != null) && (m_details.Parent != null)) m_detailsScroll = new OverlayScroll(m_details, true);
+					// klassische Detailansicht ebenfalls (Issue #11: bisher immer die Windows-Leiste), dazu
+					// als Karte mit Abstand zum Rand wie Gruppenbaum und Eintragsliste
+					if((m_rich != null) && (m_rich.Parent != null)) m_richScroll = new OverlayScroll(m_rich, true, true);
 				}
 				catch(Exception ex) { Report(ex); }
 
@@ -244,6 +264,7 @@ namespace FluentTheme
 
 				SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 				m_host.MainWindow.FileClosed += OnFileClosed;
+				m_host.MainWindow.FileOpened += OnFileOpened;
 
 				m_timer = new Timer();
 				m_timer.Interval = 400;
@@ -271,6 +292,7 @@ namespace FluentTheme
 			{
 				SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
 				m_host.MainWindow.FileClosed -= OnFileClosed;
+				m_host.MainWindow.FileOpened -= OnFileOpened;
 				if(m_timer != null)
 				{
 					m_timer.Stop();
@@ -295,6 +317,7 @@ namespace FluentTheme
 				if(m_treeScroll != null) { m_treeScroll.Dispose(); m_treeScroll = null; }
 				if(m_listScroll != null) { m_listScroll.Dispose(); m_listScroll = null; }
 				if(m_detailsScroll != null) { m_detailsScroll.Dispose(); m_detailsScroll = null; }
+				if(m_richScroll != null) { m_richScroll.Dispose(); m_richScroll = null; }
 				if(m_richColors != null) { m_richColors.Dispose(); m_richColors = null; }
 				if(m_tabPainter != null) { m_tabPainter.Detach(); m_tabPainter = null; }
 				if(m_treeCard != null) m_treeCard.Detach();
@@ -302,6 +325,8 @@ namespace FluentTheme
 				if(m_detailsSplit != null)
 				{
 					m_detailsSplit.SizeChanged -= OnDetailsSplitSizeChanged;
+					m_detailsSplit.SplitterMoving -= OnDetailsSplitterMoving;
+					m_detailsSplit.SplitterMoved -= OnDetailsSplitterMoved;
 					m_detailsSplit = null;
 				}
 				if(m_details != null)
@@ -358,6 +383,16 @@ namespace FluentTheme
 			}
 		}
 
+		/// <summary>Größe der Symbolleiste (Issue #13): 0 = Normal, 1 = Groß, 2 = Sehr groß.</summary>
+		private int ToolbarSize
+		{
+			get
+			{
+				long v = m_host.CustomConfig.GetLong(CfgToolbarSize, 0);
+				return (int)Math.Max(0, Math.Min(2, v));
+			}
+		}
+
 		private bool ModernDetails
 		{
 			get { return m_host.CustomConfig.GetBool(CfgDetails, true); }
@@ -391,6 +426,68 @@ namespace FluentTheme
 			try
 			{
 				if(m_details != null) m_details.ClearEntry();
+			}
+			catch(Exception ex) { Report(ex); }
+		}
+
+		/// <summary>Datenbank geöffnet oder entsperrt: Es ist noch kein Eintrag ausgewählt. Die
+		/// Detailansicht bekommt dann die Höhe, die der Benutzer zuletzt selbst eingestellt hat,
+		/// statt die Höhe des zuletzt angezeigten Eintrags zu behalten. Ebenso, sobald kein Eintrag
+		/// mehr ausgewählt ist (OnEntrySelectionChanged).</summary>
+		private void OnFileOpened(object sender, FileOpenedEventArgs e)
+		{
+			try
+			{
+				MainForm mf = m_host.MainWindow;
+				if((mf == null) || mf.IsDisposed || !mf.IsHandleCreated) return;
+				// erst nach dem Aufbau von Liste und Auswahl durch KeePass
+				ScheduleUserDetailsHeight();
+			}
+			catch(Exception ex) { Report(ex); }
+		}
+
+		private void RestoreUserDetailsHeight()
+		{
+			if(m_fitting || (m_details == null) || !m_details.Visible || !this.DetailsAutoHeight) return;
+			if(m_details.HasEntry) return; // KeePass hat schon einen Eintrag ausgewählt: FitDetails passt an
+			SplitContainer sc = m_detailsSplit;
+			if((sc == null) || sc.IsDisposed || (sc.Height <= 0)) return;
+			long saved = m_host.CustomConfig.GetLong(CfgUserDetailsH, 0);
+			if(saved <= 0) return; // noch nie selbst eingestellt: Höhe bleibt
+
+			m_fitting = true;
+			try
+			{
+				int total = sc.Height - sc.SplitterWidth;
+				int want = D((int)Math.Min(saved, 10000));
+				// Grenzen wie in FitDetails: Liste behält Platz, Detailansicht nicht zu klein
+				int maxH = Math.Min((total * 3) / 5, total - Math.Max(sc.Panel1MinSize, D(140)));
+				want = Math.Max(Math.Max(sc.Panel2MinSize, D(60)), Math.Min(want, maxH));
+				int dist = total - want;
+				if(dist < sc.Panel1MinSize) return;
+				if(Math.Abs(sc.SplitterDistance - dist) > 1) sc.SplitterDistance = dist;
+			}
+			catch(Exception ex) { Report(ex); }
+			finally { m_fitting = false; }
+		}
+
+		/// <summary>Nur bei einer Verschiebung durch den Benutzer (Maus oder Tastatur) meldet der
+		/// SplitContainer zuerst SplitterMoving.</summary>
+		private void OnDetailsSplitterMoving(object sender, SplitterCancelEventArgs e)
+		{
+			if(!m_fitting) m_userSplit = true;
+		}
+
+		private void OnDetailsSplitterMoved(object sender, SplitterEventArgs e)
+		{
+			if(!m_userSplit) return;
+			m_userSplit = false;
+			try
+			{
+				SplitContainer sc = m_detailsSplit;
+				if((sc == null) || sc.IsDisposed || (m_s <= 0)) return;
+				int h = sc.Height - sc.SplitterWidth - sc.SplitterDistance;
+				if(h > 0) m_host.CustomConfig.SetLong(CfgUserDetailsH, (long)Math.Round(h / m_s));
 			}
 			catch(Exception ex) { Report(ex); }
 		}
@@ -443,6 +540,7 @@ namespace FluentTheme
 				if(m_treeScroll != null) m_treeScroll.Update(m_p, m_s);
 				if(m_listScroll != null) m_listScroll.Update(m_p, m_s);
 				if(m_detailsScroll != null) m_detailsScroll.Update(m_p, m_s);
+				if(m_richScroll != null) m_richScroll.Update(m_p, m_s);
 				StyleMenuBar();
 				m_menus.Update(m_p, m_s);
 				foreach(ToolStrip ts in m_strips) m_menus.Attach(ts);
@@ -557,13 +655,27 @@ namespace FluentTheme
 			}
 			if(tb == null) return;
 
-			int isz = D(16);
+			// Symbole 16 / 20 / 24 und größere Klickfläche (Touch), je × Skalierung
+			int lvl = this.ToolbarSize;
+			int isz = D(16 + (4 * lvl));
+			int padH = D(2 + (2 * lvl));
+			int padV = D(3 * lvl);
+			float stroke = Math.Max(1.3f, 1.5f * m_s * ((16 + (4 * lvl)) / 16f));
 			bool modern = this.ModernIcons;
+			if(m_tbOrigH <= 0) m_tbOrigH = tb.Height; // Höhe von KeePass, vor jeder eigenen Änderung
 			tb.SuspendLayout();
 			try
 			{
+				// Knöpfe erst wieder frei bemessen lassen: Sie haben von der letzten Anordnung eine feste
+				// Größe (siehe unten). Sonst behält die Leiste beim Verkleinern die alte Höhe.
+				foreach(ToolStripItem it in tb.Items)
+				{
+					if((it is ToolStripSeparator) || (it is ToolStripControlHost)) continue;
+					if(IconFactory.KindFor(it.Name) != null) it.AutoSize = true;
+				}
 				tb.GripStyle = ToolStripGripStyle.Hidden;
-				// Höhe der Leiste nicht verändern (sonst überdeckt die Tab-Leiste die Symbole)
+				// Höhe der Leiste ergibt sich aus den Knöpfen; danach ordnet das Hauptfenster neu an
+				// (siehe unten), sonst überdeckt die Tab-Leiste die Symbole
 				tb.Padding = new Padding(D(6), 0, D(10), 0);
 				tb.ImageScalingSize = new Size(isz, isz);
 
@@ -587,7 +699,7 @@ namespace FluentTheme
 					if(!m_origImages.ContainsKey(it)) m_origImages[it] = it.Image;
 					if(modern)
 					{
-						Image gen = IconFactory.Create(kind, isz, m_p.Text, Math.Max(1.3f, 1.5f * m_s));
+						Image gen = IconFactory.Create(kind, isz, m_p.Text, stroke);
 						m_genImages[it] = gen;
 						if(kind == "save")
 						{
@@ -610,7 +722,7 @@ namespace FluentTheme
 						it.Image = m_origImages[it];
 						it.ImageScaling = ToolStripItemImageScaling.SizeToFit;
 					}
-					it.Padding = new Padding(D(2), 0, D(2), 0);
+					it.Padding = new Padding(padH, padV, padH, padV);
 					it.Margin = ((kind == "close") ? new Padding(0, D(1), D(8), D(1)) :
 						new Padding(0, D(1), 0, D(1)));
 				}
@@ -633,6 +745,30 @@ namespace FluentTheme
 					it.AutoSize = false;
 					it.Size = sz;
 				}
+			}
+			catch(Exception ex) { Report(ex); }
+
+			// Höhe der Leiste kann sich geändert haben (größer oder kleiner): Leiste neu bemessen, dann
+			// Tab-Leiste und Inhalt darunter neu anordnen
+			try
+			{
+				tb.PerformLayout();
+				// Um so viel erhöhen, wie die Knöpfe gewachsen sind (bei „Normal“ genau die Höhe von
+				// KeePass). Zusätzlich als Mindesthöhe, falls KeePass die Höhe selbst wieder setzt.
+				int want = m_tbOrigH + (isz - D(16)) + (2 * padV);
+				s_tbRef = tb;
+				s_tbWant = ((lvl > 0) ? want : 0);
+				if(m_tbOrigH > 0)
+				{
+					Size min = ((lvl > 0) ? new Size(0, want) : Size.Empty);
+					if(tb.MinimumSize != min) tb.MinimumSize = min;
+					if(!tb.AutoSize && (tb.Height != want)) tb.Height = want;
+				}
+				Control host = tb.Parent;
+				if(host != null) host.PerformLayout();
+				Form mf = m_host.MainWindow;
+				if((mf != null) && (mf != host)) mf.PerformLayout();
+				if(mf != null) mf.Invalidate(true);
 			}
 			catch(Exception ex) { Report(ex); }
 		}
@@ -829,6 +965,10 @@ namespace FluentTheme
 				if(m_dialogs != null) m_dialogs.Poll();
 				if(m_treeScroll != null) m_treeScroll.Sync();
 				if(m_listScroll != null) m_listScroll.Sync();
+				if(m_richScroll != null) m_richScroll.Sync();
+				// moderne Detailansicht ebenfalls: sonst blieb z. B. nach dem Entsperren der Schieber
+				// stehen, obwohl die Ansicht leer ist („Kein Eintrag ausgewählt“)
+				if(m_detailsScroll != null) m_detailsScroll.Sync();
 				if(this.ModernIcons)
 				{
 					// KeePass tauscht manche Symbole selbst aus (z. B. Speichern) - wieder ersetzen
@@ -841,7 +981,13 @@ namespace FluentTheme
 						kv.Key.Image = want;
 					}
 				}
-				if((m_details != null) && m_details.Visible) m_details.RefreshIfChanged(false);
+				if((m_details != null) && m_details.Visible)
+				{
+					m_details.RefreshIfChanged(false);
+					// fängt auch Abwahlen ohne Auswahl-Ereignis ab: KeePass leert die Liste z. B.
+					// beim Gruppenwechsel, und ListView meldet das nicht als Auswahländerung
+					AfterDetailsRefresh();
+				}
 				UpdateCardHeaders();
 			}
 			catch(Exception ex) { Report(ex); }
@@ -1077,9 +1223,39 @@ namespace FluentTheme
 		{
 			try
 			{
-				if((m_details != null) && m_details.Visible) m_details.RefreshIfChanged(false);
+				if((m_details != null) && m_details.Visible)
+				{
+					m_details.RefreshIfChanged(false);
+					// kein Eintrag (mehr) ausgewählt: Wunschhöhe wiederherstellen, verzögert und nur
+					// einmal, weil KeePass die Auswahl beim Neuaufbau der Liste mehrfach meldet
+					if(!m_details.HasEntry) ScheduleUserDetailsHeight();
+					m_hadEntry = m_details.HasEntry;
+				}
 			}
 			catch(Exception ex) { Report(ex); }
+		}
+
+		/// <summary>Nach einem Abgleich der Detailansicht: War eben noch ein Eintrag zu sehen und
+		/// jetzt keiner mehr, die Wunschhöhe wiederherstellen.</summary>
+		private void AfterDetailsRefresh()
+		{
+			bool has = m_details.HasEntry;
+			if(m_hadEntry && !has) ScheduleUserDetailsHeight();
+			m_hadEntry = has;
+		}
+
+		private void ScheduleUserDetailsHeight()
+		{
+			if(m_restorePending) return;
+			MainForm mf = m_host.MainWindow;
+			if((mf == null) || mf.IsDisposed || !mf.IsHandleCreated) return;
+			m_restorePending = true;
+			mf.BeginInvoke(new MethodInvoker(delegate
+			{
+				m_restorePending = false;
+				try { RestoreUserDetailsHeight(); }
+				catch(Exception ex) { Report(ex); }
+			}));
 		}
 
 		private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -1177,6 +1353,19 @@ namespace FluentTheme
 			miRows.DropDownItems.Add(miR28);
 			miRows.DropDownItems.Add(miR32);
 			root.DropDownItems.Add(miRows);
+
+			// Größe der Symbolleiste (Issue #13, z. B. für Touch)
+			ToolStripMenuItem miTb = new ToolStripMenuItem(L.T("Symbolleiste"));
+			ToolStripMenuItem miTb0 = new ToolStripMenuItem(L.T("Normal"));
+			miTb0.Click += delegate { SetToolbarSize(0); };
+			ToolStripMenuItem miTb1 = new ToolStripMenuItem(L.T("Groß"));
+			miTb1.Click += delegate { SetToolbarSize(1); };
+			ToolStripMenuItem miTb2 = new ToolStripMenuItem(L.T("Sehr groß"));
+			miTb2.Click += delegate { SetToolbarSize(2); };
+			miTb.DropDownItems.Add(miTb0);
+			miTb.DropDownItems.Add(miTb1);
+			miTb.DropDownItems.Add(miTb2);
+			root.DropDownItems.Add(miTb);
 
 			root.DropDownItems.Add(new ToolStripSeparator());
 			ToolStripMenuItem miDetails = new ToolStripMenuItem(L.T("Moderne Detailansicht"));
@@ -1312,7 +1501,7 @@ namespace FluentTheme
 				// Kürzen auszuprobieren
 				if((Control.ModifierKeys & Keys.Shift) == Keys.Shift) AddTestError();
 				string rep = ((s_lastError ?? string.Empty) + Environment.NewLine + s_toolbarInfo +
-					Environment.NewLine + MenuStyler.MoveInfo).Trim();
+					Environment.NewLine + MenuStyler.MoveInfo + Environment.NewLine + DiagInfo).Trim();
 				if(rep.Length == 0) return;
 				// Erst anzeigen, dann kopieren: Pfade und Namen sind standardmäßig gekürzt
 				if(!ReportDialog.ShowFor(m_host.MainWindow, m_p, rep)) return;
@@ -1351,6 +1540,10 @@ namespace FluentTheme
 				miR24.Checked = (rh == 24);
 				miR28.Checked = (rh == 28);
 				miR32.Checked = (rh == 32);
+				int tbs = this.ToolbarSize;
+				miTb0.Checked = (tbs == 0);
+				miTb1.Checked = (tbs == 1);
+				miTb2.Checked = (tbs == 2);
 
 				miDetails.Checked = this.ModernDetails;
 				miAutoH.Checked = this.DetailsAutoHeight;
@@ -1372,7 +1565,8 @@ namespace FluentTheme
 				string lang = this.LanguageSetting;
 				foreach(ToolStripMenuItem mi in langItems) mi.Checked = string.Equals((string)mi.Tag, lang, StringComparison.Ordinal);
 				miErr.Enabled = (!string.IsNullOrEmpty(s_lastError) || (s_toolbarInfo.Length > 0) ||
-					(MenuStyler.MoveInfo.Length > 0) || ((Control.ModifierKeys & Keys.Shift) == Keys.Shift));
+					(MenuStyler.MoveInfo.Length > 0) || (DiagInfo.Length > 0) ||
+					((Control.ModifierKeys & Keys.Shift) == Keys.Shift));
 			};
 
 			return root;
@@ -1458,6 +1652,51 @@ namespace FluentTheme
 		private void SetAccent(string hex)
 		{
 			m_host.CustomConfig.SetString(CfgAccent, hex ?? string.Empty);
+			ApplyAll();
+		}
+
+		/// <summary>Diagnose zu Bildlaufleisten und Doppelpufferung (Issue #12) für den Fehlerbericht.</summary>
+		private static string DiagInfo
+		{
+			get
+			{
+				string a = OverlayScroll.DiagInfo;
+				string b = EntryListPainter.DiagInfo;
+				string c = ToolbarDiag();
+				string r = a;
+				if(b.Length > 0) r = ((r.Length > 0) ? (r + Environment.NewLine) : string.Empty) + b;
+				if(c.Length > 0) r = ((r.Length > 0) ? (r + Environment.NewLine) : string.Empty) + c;
+				return r;
+			}
+		}
+
+		/// <summary>Anordnung der vergrößerten Symbolleiste und ihrer Nachbarn (Issue #13).</summary>
+		private static string ToolbarDiag()
+		{
+			try
+			{
+				ToolStrip tb = s_tbRef;
+				if((tb == null) || tb.IsDisposed || (s_tbWant <= 0)) return string.Empty;
+				Control par = tb.Parent;
+				string s = "Symbolleiste: Soll " + s_tbWant.ToString() + ", Ist " + tb.Height.ToString() +
+					", AutoSize " + tb.AutoSize.ToString() + ", Dock " + tb.Dock.ToString() + ", Bounds " +
+					tb.Bounds.ToString() + ", Layout " + tb.LayoutStyle.ToString() + ", Eltern " +
+					((par != null) ? (par.GetType().Name + " \"" + par.Name + "\"") : "-");
+				if(par != null)
+				{
+					List<string> sib = new List<string>();
+					foreach(Control c in par.Controls)
+						sib.Add(c.GetType().Name + " \"" + c.Name + "\" " + c.Dock.ToString() + " " + c.Bounds.ToString());
+					s += Environment.NewLine + "  Nachbarn: " + string.Join("; ", sib.ToArray());
+				}
+				return s;
+			}
+			catch(Exception ex) { return "Symbolleiste: " + ex.Message; }
+		}
+
+		private void SetToolbarSize(int v)
+		{
+			m_host.CustomConfig.SetLong(CfgToolbarSize, v);
 			ApplyAll();
 		}
 

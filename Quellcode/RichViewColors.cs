@@ -23,6 +23,8 @@ namespace FluentTheme
 		private Color m_link = SystemColors.HotTrack;
 		private bool m_pending;
 		private bool m_working;
+		// nach Dispose (Plugin beendet bzw. abgeschaltet): ein schon eingeplanter Aufruf färbt nicht mehr
+		private bool m_disposed;
 
 		public RichViewColors(RichTextBox rtb)
 		{
@@ -34,6 +36,7 @@ namespace FluentTheme
 
 		public void Dispose()
 		{
+			m_disposed = true;
 			m_rtb.TextChanged -= OnChanged;
 			m_rtb.HandleCreated -= OnChanged;
 			m_rtb.VisibleChanged -= OnChanged;
@@ -53,7 +56,7 @@ namespace FluentTheme
 
 		private void Schedule()
 		{
-			if(m_pending || m_rtb.IsDisposed || !m_rtb.IsHandleCreated) return;
+			if(m_disposed || m_pending || m_rtb.IsDisposed || !m_rtb.IsHandleCreated) return;
 			m_pending = true;
 			try { m_rtb.BeginInvoke(new MethodInvoker(Apply)); }
 			catch(Exception) { m_pending = false; }
@@ -62,7 +65,7 @@ namespace FluentTheme
 		private void Apply()
 		{
 			m_pending = false;
-			if(m_rtb.IsDisposed || !m_rtb.IsHandleCreated) return;
+			if(m_disposed || m_rtb.IsDisposed || !m_rtb.IsHandleCreated) return;
 			IntPtr h = m_rtb.Handle;
 			m_working = true;
 			CHARRANGE oldSel = new CHARRANGE();

@@ -45,6 +45,33 @@ namespace FluentTheme
 		private const int SB_THUMBTRACK = 5;
 		private const int SB_ENDSCROLL = 8;
 		private const int LVM_SCROLL = 0x1014;
+		private const int GWL_STYLE = -16;
+		private const int WS_VSCROLL = 0x00200000;
+		private const int WS_HSCROLL = 0x00100000;
+
+		[DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+		private const uint RDW_INVALIDATE = 0x0001;
+		private const uint RDW_ERASE = 0x0004;
+		private const uint RDW_ALLCHILDREN = 0x0080;
+		private const uint RDW_FRAME = 0x0400;
+
+		[DllImport("user32.dll")]
+		private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+		private const int EM_GETSCROLLPOS = 0x0400 + 221;
+		private const int EM_SETSCROLLPOS = 0x0400 + 222;
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct POINT
+		{
+			public int x;
+			public int y;
+		}
+
+		[DllImport("user32.dll", EntryPoint = "SendMessageW")]
+		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref POINT lParam);
 
 		private sealed class Hook : NativeWindow
 		{
@@ -88,28 +115,47 @@ namespace FluentTheme
 		// Zustand sonst endlos – KeePass reagiert dann nicht mehr (Issue #7).
 		private int m_flips;
 		private int m_lastFlip;
-		private int m_holdUntil;
+		// Erkanntes Hin und Her: Zustand festhalten, bis sich Größe oder Inhalt wirklich ändern
+		// (Issue #12: bis 1.66 ging es nach einer Sekunde weiter, die Liste flackerte ununterbrochen)
+		private bool m_locked;
+		private Size m_lockSize;
+		private int m_lockMax;
+		private int m_lockHMax;
+		// Diagnose für den Fehlerbericht (alle Leisten zusammen)
+		private static int s_flips;
+		private static int s_locks;
+		private static string s_lockName = string.Empty;
 		private SCROLLINFO m_info;
 		private SCROLLINFO m_hinfo;
 		private float m_s = 1f;
 		// Detailansicht: Hintergrund des Fensters statt der Kartenfarbe, und Platz für die Leiste
 		// freihalten (sonst läge sie über dem rechten Rand der Karten)
 		private readonly bool m_pageStyle;
+		// Klassische Detailansicht: das Ziel sitzt in einer Karte mit runden Ecken und Abstand zum
+		// Rand wie Gruppenbaum und Eintragsliste (Issue #11); die Leiste liegt innen am rechten Rand
+		private readonly bool m_card;
+		// nur im Kartenmodus: schneidet die echte Leiste des Ziels ab, ohne über die Karte zu ragen
+		private readonly Panel m_clip;
 
 		public OverlayScroll(Control target) : this(target, false)
 		{
 		}
 
-		public OverlayScroll(Control target, bool pageStyle)
+		public OverlayScroll(Control target, bool pageStyle) : this(target, pageStyle, false)
+		{
+		}
+
+		public OverlayScroll(Control target, bool pageStyle, bool card)
 		{
 			m_pageStyle = pageStyle;
+			m_card = card;
 			m_target = target;
 			m_origParent = target.Parent;
 			m_origDock = target.Dock;
 
 			int idx = m_origParent.Controls.GetChildIndex(target);
 			m_origParent.SuspendLayout();
-			m_wrap = new Panel();
+			m_wrap = (card ? new CardPanel(this) : new Panel());
 			m_wrap.Dock = DockStyle.Fill;
 			m_wrap.Margin = Padding.Empty;
 			m_wrap.Padding = Padding.Empty;
@@ -118,7 +164,15 @@ namespace FluentTheme
 			m_origParent.Controls.SetChildIndex(m_wrap, idx);
 
 			target.Dock = DockStyle.None;
-			target.Parent = m_wrap;
+			if(card)
+			{
+				m_clip = new Panel();
+				m_clip.Margin = Padding.Empty;
+				m_clip.Padding = Padding.Empty;
+				m_wrap.Controls.Add(m_clip);
+				target.Parent = m_clip;
+			}
+			else target.Parent = m_wrap;
 
 			m_bar = new ThinScrollBar(this, false);
 			m_wrap.Controls.Add(m_bar);
@@ -178,8 +232,11 @@ namespace FluentTheme
 		public void Update(Palette p, float scale)
 		{
 			m_s = scale;
-			Color back = (m_pageStyle ? p.Bg : p.Card);
-			m_wrap.BackColor = back;
+			Color back = ((m_pageStyle && !m_card) ? p.Bg : p.Card);
+			m_p = p;
+			m_wrap.BackColor = (m_card ? p.Bg : back);
+			if(m_clip != null) m_clip.BackColor = p.Card;
+			m_wrap.Invalidate();
 			m_bar.SetPalette(p, scale, back);
 			m_hbar.SetPalette(p, scale, back);
 			DoLayout();
@@ -202,8 +259,73 @@ namespace FluentTheme
 			DoLayout();
 		}
 
+		private Palette m_p;
+
+		private int D(int v)
+		{
+			return (int)Math.Round(v * m_s);
+		}
+
+		/// <summary>Karte im Kartenmodus: Abstand zum Rand wie CardFrame (6 × Skalierung).</summary>
+		private Rectangle CardRect()
+		{
+			Size cs = m_wrap.ClientSize;
+			int m = D(6);
+			return new Rectangle(m, m, Math.Max(0, cs.Width - 2 * m), Math.Max(0, cs.Height - 2 * m));
+		}
+
+		/// <summary>Kartenmodus: Text mit Innenabstand in der Karte, schmale Leiste innen am rechten
+		/// Rand; die echte Leiste des Ziels liegt rechts außerhalb von m_clip.</summary>
+		private void DoCardLayout()
+		{
+			Rectangle card = CardRect();
+			int bw = (int)Math.Round(10 * m_s);
+			int padX = D(12), padY = D(8);
+			int sbw = (m_sbVisible ? SystemInformation.VerticalScrollBarWidth : 0);
+			Rectangle text = new Rectangle(card.Left + padX, card.Top + padY,
+				Math.Max(0, card.Width - 2 * padX), Math.Max(0, card.Height - 2 * padY));
+			Rectangle bar = new Rectangle(card.Right - D(2) - bw, card.Top + D(6), bw,
+				Math.Max(0, card.Height - D(12)));
+			if(m_sbVisible) text.Width = Math.Max(0, Math.Min(text.Right, bar.Left - D(4)) - text.Left);
+			m_clip.SetBounds(text.Left, text.Top, text.Width, text.Height);
+			m_target.SetBounds(0, 0, text.Width + sbw, text.Height);
+			m_bar.SetBounds(bar.Left, bar.Top, bar.Width, bar.Height);
+			m_bar.Visible = m_sbVisible;
+			m_hbar.Visible = false; // Textfeld bricht um, waagerecht gibt es nichts zu blättern
+			m_wrap.Invalidate();
+		}
+
+		private void PaintCard(Graphics g)
+		{
+			if(m_p == null) return;
+			Rectangle card = CardRect();
+			if((card.Width <= 0) || (card.Height <= 0)) return;
+			Gfx.Fill(g, card, D(8), m_p.Card);
+			Gfx.Stroke(g, card, D(8), m_p.Border);
+		}
+
+		private sealed class CardPanel : Panel
+		{
+			private readonly OverlayScroll m_owner;
+
+			public CardPanel(OverlayScroll owner)
+			{
+				m_owner = owner;
+				SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+					ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+			}
+
+			protected override void OnPaint(PaintEventArgs e)
+			{
+				base.OnPaint(e);
+				try { m_owner.PaintCard(e.Graphics); }
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+			}
+		}
+
 		private void DoLayout()
 		{
+			if(m_card) { DoCardLayout(); return; }
 			Size cs = m_wrap.ClientSize;
 			int sbw = (m_sbVisible ? SystemInformation.VerticalScrollBarWidth : 0);
 			int sbh = (m_hVisible ? SystemInformation.HorizontalScrollBarHeight : 0);
@@ -252,49 +374,84 @@ namespace FluentTheme
 			return ((a.nPos != b.nPos) || (a.nMax != b.nMax) || (a.nPage != b.nPage) || (a.nMin != b.nMin));
 		}
 
+		/// <summary>Kurzinfo für den Fehlerbericht, leer, solange nichts aufgefallen ist.</summary>
+		internal static string DiagInfo
+		{
+			get
+			{
+				if(s_flips == 0) return string.Empty;
+				return "Bildlaufleisten: " + s_flips.ToString() + " Wechsel" + ((s_locks > 0) ?
+					(", " + s_locks.ToString() + "x festgehalten (zuletzt " + s_lockName + ")") : string.Empty);
+			}
+		}
+
 		public void Sync()
 		{
 			if(!m_target.IsHandleCreated) return;
 			SCROLLINFO si = Read(SB_VERT);
 			SCROLLINFO hi = Read(SB_HORZ);
 
-			bool vis = Needed(si);
-			bool hvis = Needed(hi);
+			// Zählt nur, wenn Windows die Leiste auch zeigt: Blendet ein Steuerelement seine Leiste
+			// aus (z. B. die Detailansicht nach dem Sperren: „Kein Eintrag ausgewählt“), bleiben
+			// Bereich und Seitengröße oft auf dem alten Stand stehen
+			int style = GetWindowLong(m_target.Handle, GWL_STYLE);
+			bool vis = (Needed(si) && ((style & WS_VSCROLL) != 0));
+			bool hvis = (Needed(hi) && ((style & WS_HSCROLL) != 0));
 			bool changed = Differs(si, m_info);
 			bool hchanged = Differs(hi, m_hinfo);
 			m_info = si;
 			m_hinfo = hi;
 			if((vis != m_sbVisible) || (hvis != m_hVisible))
 			{
-				int now = Environment.TickCount;
-				if(unchecked(now - m_holdUntil) < 0)
+				if(m_locked)
 				{
-					// Zustand vorübergehend festgehalten (siehe unten): nur neu zeichnen
-					if(changed) m_bar.Invalidate();
-					if(hchanged) m_hbar.Invalidate();
-					return;
-				}
-				m_flips = ((unchecked(now - m_lastFlip) < 400) ? (m_flips + 1) : 0);
-				m_lastFlip = now;
-				if(m_flips >= 6)
-				{
-					// Hört nicht auf: beide Leisten ausblenden (alles bleibt erreichbar) und den
-					// Zustand eine Sekunde lang nicht mehr ändern
-					vis = true;
-					hvis = true;
-					m_holdUntil = unchecked(now + 1000);
+					if((m_wrap.ClientSize == m_lockSize) && (si.nMax == m_lockMax) && (hi.nMax == m_lockHMax))
+					{
+						// festgehalten: nur die Schieber neu zeichnen
+						if(changed) m_bar.Invalidate();
+						if(hchanged) m_hbar.Invalidate();
+						return;
+					}
+					m_locked = false;
 					m_flips = 0;
 				}
-				else if(m_flips >= 3)
+				int now = Environment.TickCount;
+				++s_flips;
+				m_flips = ((unchecked(now - m_lastFlip) < 1000) ? (m_flips + 1) : 0);
+				m_lastFlip = now;
+				if(m_flips >= 3)
 				{
 					// Hin und Her erkannt: senkrechte Leiste behalten, waagerechte nur, wenn beide
-					// Zustände sie brauchen – das ist in diesem Fall stabil
+					// Zustände sie brauchen – das ist in diesem Fall stabil. Der Zustand bleibt, bis
+					// sich die Größe der Fläche oder der Inhalt (Bereich der Leisten) ändert.
 					vis = (vis || m_sbVisible);
 					hvis = (hvis && m_hVisible);
+					m_locked = true;
+					m_lockSize = m_wrap.ClientSize;
+					m_lockMax = si.nMax;
+					m_lockHMax = hi.nMax;
+					m_flips = 0;
+					++s_locks;
+					s_lockName = (string.IsNullOrEmpty(m_target.Name) ? m_target.GetType().Name : m_target.Name);
 				}
+				bool barsChanged = ((vis != m_sbVisible) || (hvis != m_hVisible));
 				m_sbVisible = vis;
 				m_hVisible = hvis;
-				DoLayout();
+				if(barsChanged)
+				{
+					Rectangle before = m_target.Bounds;
+					DoLayout();
+					// Nur wenn sich die Größe des Ziels wirklich geändert hat, alles neu zeichnen
+					// (sonst bleiben am Rand Reste des vorherigen Inhalts stehen, z. B. nach dem
+					// Entsperren). Ohne Größenänderung genügt es, die Leisten zu zeichnen.
+					if(m_target.Bounds != before)
+					{
+						RedrawWindow(m_target.Handle, IntPtr.Zero, IntPtr.Zero,
+							RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+						m_wrap.Invalidate(true);
+					}
+					else m_wrap.Invalidate(false);
+				}
 			}
 			if(changed) m_bar.Invalidate();
 			if(hchanged) m_hbar.Invalidate();
@@ -336,6 +493,16 @@ namespace FluentTheme
 				ScrollableControl sc = (ScrollableControl)m_target;
 				Point curPos = sc.AutoScrollPosition; // negativ
 				sc.AutoScrollPosition = (horz ? new Point(pos, -curPos.Y) : new Point(-curPos.X, pos));
+			}
+			else if(m_target is RichTextBox)
+			{
+				// Textfeld (klassische Detailansicht): zählt in Pixeln; EM_SETSCROLLPOS statt der
+				// Scroll-Nachricht, die nur 16 Bit für die Position hat
+				POINT pt = new POINT();
+				SendMessage(m_target.Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref pt);
+				if(horz) pt.x = pos;
+				else pt.y = pos;
+				SendMessage(m_target.Handle, EM_SETSCROLLPOS, IntPtr.Zero, ref pt);
 			}
 			else if((m_target is TreeView) && !horz)
 			{
