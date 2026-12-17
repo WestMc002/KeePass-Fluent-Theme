@@ -145,14 +145,68 @@ namespace FluentTheme
 				RedrawWindow(this.Handle, IntPtr.Zero, IntPtr.Zero, RDW_FRAME | RDW_INVALIDATE);
 		}
 
+		private const int WM_MOUSEMOVE = 0x0200, WM_MOUSEHOVER = 0x02A1, WM_MOUSELEAVE = 0x02A3;
+		private const int WM_NCMOUSEMOVE = 0x00A0, WM_NCMOUSELEAVE = 0x02A2;
+		private const int GWL_STYLE = -16;
+		private const int WS_HSCROLL = 0x00100000, WS_VSCROLL = 0x00200000;
+
+		[DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+		/// <summary>Rahmen ohne Bildlaufleisten (einzeilige Felder): Der Nicht-Client-Bereich ist nur der
+		/// Rahmen, den das Plugin ganz selbst zeichnen kann.</summary>
+		private bool OnlyBorderInNc()
+		{
+			if(!(m_c is TextBox) || (m_p == null)) return false;
+			int st = GetWindowLong(this.Handle, GWL_STYLE);
+			return ((st & (WS_HSCROLL | WS_VSCROLL)) == 0) && HasNcBorder();
+		}
+
 		protected override void WndProc(ref Message m)
 		{
+			// Windows 11 hebt den Rahmen eines Eingabefelds beim Überfahren mit der Maus selbst hervor
+			// und zeichnet ihn dafür neu; danach übermalte das Plugin ihn – das Feld flackerte
+			// (Issue #14). Bei Feldern ohne Bildlaufleisten zeichnet das Plugin den Rahmen allein.
+			if((m.Msg == WM_NCPAINT) && (this.Handle != IntPtr.Zero))
+			{
+				bool own = false;
+				try { own = OnlyBorderInNc(); }
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+				if(own)
+				{
+					try { Paint(); }
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+					m.Result = IntPtr.Zero;
+					return;
+				}
+				// Felder mit Bildlaufleisten (z. B. Kommentare): Windows nur noch die Bildlaufleisten
+				// zeichnen lassen (Bereich ohne den Rand), den Rand malt danach allein das Plugin.
+				// Sonst war kurz der Rahmen von Windows zu sehen.
+				IntPtr rgn = IntPtr.Zero;
+				try { rgn = InnerNcRegion(); }
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+				if(rgn != IntPtr.Zero)
+				{
+					IntPtr old = m.WParam;
+					m.WParam = rgn;
+					try { base.WndProc(ref m); }
+					finally { m.WParam = old; FreeRegion(rgn); }
+					try { Paint(); }
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+					return;
+				}
+			}
 			base.WndProc(ref m);
 			try
 			{
 				// Das Datumsfeld zeichnet seinen Rahmen selbst im Inhalt (ohne Nicht-Client-Rand) –
 				// dort nach jedem Neuzeichnen darüber malen
 				if((m.Msg == WM_NCPAINT) || ((m.Msg == WM_PAINT) && !HasNcBorder())) Paint();
+				// Windows zeichnet den Rahmen beim Überfahren mit der Maus direkt (ohne WM_NCPAINT) und
+				// beim Verlassen wieder – danach sofort den eigenen Rahmen darüber, sonst fehlt er,
+				// solange die Maus über dem Feld steht (Issue #14)
+				else if((m.Msg == WM_MOUSEMOVE) || (m.Msg == WM_MOUSELEAVE) || (m.Msg == WM_NCMOUSEMOVE) ||
+					(m.Msg == WM_NCMOUSELEAVE) || (m.Msg == WM_MOUSEHOVER)) Paint();
 				else if((m.Msg == WM_SETFOCUS) || (m.Msg == WM_KILLFOCUS) || (m.Msg == WM_ENABLE)) Redraw();
 			}
 			catch(Exception ex) { FluentThemeExt.Report(ex); }
@@ -176,11 +230,62 @@ namespace FluentTheme
 			return new Rectangle(w - bw - 2, 0, bw, 1);
 		}
 
+		[DllImport("gdi32.dll")]
+		private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+
+		[DllImport("gdi32.dll")]
+		private static extern bool DeleteObject(IntPtr hObject);
+
+		[DllImport("gdi32.dll")]
+		private static extern int GetObjectType(IntPtr h);
+
+		private const int OBJ_REGION = 8;
+
+		/// <summary>Region nach WM_NCPAINT freigeben. Windows kann sie beim Zeichnen übernommen und
+		/// selbst gelöscht haben (GetDCEx mit DCX_INTERSECTRGN) – dann nicht noch einmal löschen.</summary>
+		private static void FreeRegion(IntPtr rgn)
+		{
+			try { if(GetObjectType(rgn) == OBJ_REGION) DeleteObject(rgn); }
+			catch(Exception) { }
+		}
+
+		/// <summary>Bereich innerhalb des Randes (Bildschirmkoordinaten) für Eingabefelder mit Rand,
+		/// sonst IntPtr.Zero. Gleiche Randbreite wie in Paint.</summary>
+		private IntPtr InnerNcRegion()
+		{
+			if((m_p == null) || (m_c is DateTimePicker) || !HasNcBorder()) return IntPtr.Zero;
+			RECT wr, cr;
+			if(!GetWindowRect(this.Handle, out wr) || !GetClientRect(this.Handle, out cr)) return IntPtr.Zero;
+			int h = wr.Bottom - wr.Top, w = wr.Right - wr.Left;
+			int nc = (h - (cr.Bottom - cr.Top)) / 2;
+			int by = ((nc >= 1) ? Math.Min(nc, Math.Max(1, GetSystemMetrics(SM_CYEDGE))) :
+				Math.Max(1, GetSystemMetrics(SM_CYEDGE)));
+			int bx = by;
+			if((w <= 2 * bx) || (h <= 2 * by)) return IntPtr.Zero;
+			return CreateRectRgn(wr.Left + bx, wr.Top + by, wr.Right - bx, wr.Bottom - by);
+		}
+
 		private bool HasNcBorder()
 		{
 			RECT wr, cr;
 			if(!GetWindowRect(this.Handle, out wr) || !GetClientRect(this.Handle, out cr)) return true;
 			return ((wr.Bottom - wr.Top) - (cr.Bottom - cr.Top) >= 2);
+		}
+
+		/// <summary>Rand eines Eingabefelds (ohne Inhalt) auf eine Fläche der Größe w × h.</summary>
+		private void PaintFrame(Graphics g, Palette p, int w, int h, int by)
+		{
+			Rectangle all = new Rectangle(0, 0, w, h);
+			Color outside = ((m_c.Parent != null) ? m_c.Parent.BackColor : p.Bg);
+			using(SolidBrush b = new SolidBrush(outside)) { g.FillRectangle(b, all); }
+			int rad = Math.Min(4, by + 2);
+			Gfx.Fill(g, all, rad, m_c.BackColor);
+			Gfx.Stroke(g, all, rad, p.Border);
+			bool focus = m_c.ContainsFocus;
+			Color line = (focus ? p.Accent : Palette.Blend(p.Border, p.Sub, 0.55));
+			int lh = (focus ? Math.Min(2, by) : 1);
+			using(SolidBrush b = new SolidBrush(line))
+				g.FillRectangle(b, rad, h - lh, w - 2 * rad, lh);
 		}
 
 		private void Paint()
@@ -200,9 +305,41 @@ namespace FluentTheme
 
 			IntPtr hdc = GetWindowDC(this.Handle);
 			if(hdc == IntPtr.Zero) return;
+			if(!(m_c is DateTimePicker))
+			{
+				// Eingabefelder: Rand erst in ein Bild zeichnen und dann in einem Schritt übertragen.
+				// Direkt gezeichnet (Hintergrund, Fläche, Rahmen, Linie nacheinander) war beim
+				// Überfahren mit der Maus kurz ein Zwischenstand zu sehen (Issue #14).
+				try
+				{
+					using(Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+					{
+						using(Graphics gd = Graphics.FromHdc(hdc)) { bmp.SetResolution(gd.DpiX, gd.DpiY); }
+						using(Graphics gb = Graphics.FromImage(bmp))
+						{
+							PaintFrame(gb, p, w, h, by);
+						}
+						using(Graphics g = Graphics.FromHdc(hdc))
+						{
+							g.SetClip(new Rectangle(bx, by, w - 2 * bx, h - 2 * by), CombineMode.Exclude);
+							g.DrawImage(bmp, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel);
+						}
+					}
+				}
+				finally { ReleaseDC(this.Handle, hdc); }
+				return;
+			}
+			// Datumsfeld: ebenfalls erst in ein Bild zeichnen und in einem Schritt übertragen – nur
+			// Rand, Knopf und (ohne Fokus) der Datumstext, der übrige Inhalt bleibt von Windows
+			Region blit = new Region(new Rectangle(0, 0, w, h));
+			blit.Exclude(new Rectangle(bx, by, w - 2 * bx, h - 2 * by));
+			// ohne Alphakanal: Text per TextRenderer bliebe sonst durchsichtig; Auflösung wie der
+			// Bildschirm, damit Pfeil und Abstände gleich groß bleiben
+			Bitmap dbmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
 			try
 			{
-				using(Graphics g = Graphics.FromHdc(hdc))
+				using(Graphics gd = Graphics.FromHdc(hdc)) { dbmp.SetResolution(gd.DpiX, gd.DpiY); }
+				using(Graphics g = Graphics.FromImage(dbmp))
 				{
 					// Nur den Rand bemalen, Inhalt und Scrollleisten bleiben unberührt
 					g.SetClip(new Rectangle(bx, by, w - 2 * bx, h - 2 * by), CombineMode.Exclude);
@@ -233,6 +370,7 @@ namespace FluentTheme
 							float s = g.DpiX / 96f;
 							Rectangle rb = Rectangle.FromLTRB(Math.Max(bx, btn.Left), by, w - bx, h - by - 1);
 							using(SolidBrush b = new SolidBrush(fill)) { g.FillRectangle(b, rb); }
+							blit.Union(rb);
 
 							// Datum selbst zeichnen: Feldfarbe statt Weiß und Abstand zum Rand. Während
 							// der Eingabe (Fokus) bleibt Windows' Darstellung mit markiertem Teil.
@@ -240,6 +378,7 @@ namespace FluentTheme
 							{
 								Rectangle rt = Rectangle.FromLTRB(bx, by, rb.Left, h - by - 1);
 								using(SolidBrush b = new SolidBrush(fill)) { g.FillRectangle(b, rt); }
+								blit.Union(rt);
 								rt = Rectangle.FromLTRB(rt.Left + (int)Math.Round(4 * s), rt.Top, rt.Right, rt.Bottom);
 								TextRenderer.DrawText(g, dtp.Text, dtp.Font, rt, dtp.Enabled ? p.Text : p.Sub,
 									TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
@@ -250,8 +389,18 @@ namespace FluentTheme
 						}
 					}
 				}
+				using(Graphics gw = Graphics.FromHdc(hdc))
+				{
+					gw.Clip = blit;
+					gw.DrawImage(dbmp, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel);
+				}
 			}
-			finally { ReleaseDC(this.Handle, hdc); }
+			finally
+			{
+				dbmp.Dispose();
+				blit.Dispose();
+				ReleaseDC(this.Handle, hdc);
+			}
 		}
 	}
 }

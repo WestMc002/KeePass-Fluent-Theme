@@ -370,10 +370,19 @@ namespace FluentTheme
 				bool gone = done;
 				if(!done)
 				{
+					// Hilfsdatei aufräumen. Die Vormerkung nur streichen, wenn sie nachweislich weg ist:
+					// File.Exists liefert auch bei einem gerade nicht erreichbaren Laufwerk false, dann
+					// bliebe die Klartextdatei unbemerkt liegen. Bei „unbekannt“ bleibt die Vormerkung
+					// für die Bereinigung beim nächsten Start.
 					try
 					{
-						if(File.Exists(tmp)) File.Delete(tmp);
-						gone = true;
+						FilePresence fp = ProbeFile(tmp);
+						if(fp == FilePresence.Present)
+						{
+							File.Delete(tmp);
+							fp = ProbeFile(tmp);
+						}
+						gone = (fp == FilePresence.Missing);
 					}
 					catch(Exception ex) { FluentThemeExt.Report(ex); }
 				}
