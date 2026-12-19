@@ -183,7 +183,7 @@ namespace FluentTheme
 			{ "Groß", "Large" },
 			{ "Sehr groß", "Extra large" },
 			{ "Symbolleiste", "Toolbar" },
-			{ "Fehlersuche Eintragsliste", "Entry list troubleshooting" },
+			{ "Entwickleroptionen", "Developer options" },
 			{ "Zeilen gepuffert zeichnen", "Draw rows buffered" },
 			{ "Hintergrund nur außerhalb der Zeilen löschen", "Erase background only outside rows" },
 			{ "Doppelpufferung der Liste nachsetzen", "Reapply list double buffering" },

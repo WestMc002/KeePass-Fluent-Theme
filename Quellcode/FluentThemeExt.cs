@@ -26,7 +26,7 @@ namespace FluentTheme
 		private const string CfgAccent = "FluentTheme.Accent";
 		private const string CfgRowHeight = "FluentTheme.RowHeight";
 		private const string CfgToolbarSize = "FluentTheme.ToolbarSize"; // 0 = normal, 1 = groß, 2 = sehr groß
-		// Fehlersuche Eintragsliste (Issue #12), Standard jeweils an
+		// Entwickleroptionen (Issue #12), Standard jeweils an, außer EraseOutsideRows (Ursache)
 		private const string CfgDiagRowBuffer = "FluentTheme.Diag.RowBuffer";
 		private const string CfgDiagEraseOutside = "FluentTheme.Diag.EraseOutsideRows";
 		private const string CfgDiagKeepDb = "FluentTheme.Diag.KeepDoubleBuffer";
@@ -1506,8 +1506,10 @@ namespace FluentTheme
 			root.DropDownItems.Add(miLang);
 
 			root.DropDownItems.Add(new ToolStripSeparator());
-			// Fehlersuche Eintragsliste (Issue #12): einzelne Neuerungen seit 1.66 abschaltbar
-			ToolStripMenuItem miDiag = new ToolStripMenuItem(L.T("Fehlersuche Eintragsliste"));
+			// Entwickleroptionen (Issue #12): Zeichenverfahren der Eintragsliste einzeln abschaltbar, zum
+			// Eingrenzen von Darstellungsproblemen. Nur sichtbar mit gedrückter Umschalttaste beim Öffnen
+			// des Menüs, oder wenn ein Schalter nicht auf dem Standard steht (damit man zurückstellen kann).
+			ToolStripMenuItem miDiag = new ToolStripMenuItem(L.T("Entwickleroptionen"));
 			ToolStripMenuItem miD1 = new ToolStripMenuItem(L.T("Zeilen gepuffert zeichnen"));
 			miD1.Click += delegate { ToggleListDiag(CfgDiagRowBuffer); };
 			ToolStripMenuItem miD2 = new ToolStripMenuItem(L.T("Hintergrund nur außerhalb der Zeilen löschen"));
@@ -1593,6 +1595,9 @@ namespace FluentTheme
 				miD2.Checked = EntryListPainter.EraseOnlyOutsideRows;
 				miD3.Checked = EntryListPainter.KeepDoubleBuffer;
 				miD4.Checked = EntryListPainter.RedrawAfterUpdate;
+				miDiag.Visible = (((Control.ModifierKeys & Keys.Shift) == Keys.Shift) ||
+					!EntryListPainter.UseRowBuffer || EntryListPainter.EraseOnlyOutsideRows ||
+					!EntryListPainter.KeepDoubleBuffer || !EntryListPainter.RedrawAfterUpdate);
 				string lang = this.LanguageSetting;
 				foreach(ToolStripMenuItem mi in langItems) mi.Checked = string.Equals((string)mi.Tag, lang, StringComparison.Ordinal);
 				miErr.Enabled = (!string.IsNullOrEmpty(s_lastError) || (s_toolbarInfo.Length > 0) ||
@@ -1728,7 +1733,7 @@ namespace FluentTheme
 		private void LoadListDiag()
 		{
 			EntryListPainter.UseRowBuffer = m_host.CustomConfig.GetBool(CfgDiagRowBuffer, true);
-			EntryListPainter.EraseOnlyOutsideRows = m_host.CustomConfig.GetBool(CfgDiagEraseOutside, true);
+			EntryListPainter.EraseOnlyOutsideRows = m_host.CustomConfig.GetBool(CfgDiagEraseOutside, false);
 			EntryListPainter.KeepDoubleBuffer = m_host.CustomConfig.GetBool(CfgDiagKeepDb, true);
 			EntryListPainter.RedrawAfterUpdate = m_host.CustomConfig.GetBool(CfgDiagRedraw, true);
 		}
@@ -1737,7 +1742,8 @@ namespace FluentTheme
 		{
 			try
 			{
-				m_host.CustomConfig.SetBool(key, !m_host.CustomConfig.GetBool(key, true));
+				bool def = (key != CfgDiagEraseOutside); // Standard: an, außer „Hintergrund nur außerhalb“
+				m_host.CustomConfig.SetBool(key, !m_host.CustomConfig.GetBool(key, def));
 				LoadListDiag();
 				if((m_lv != null) && m_lv.IsHandleCreated) m_lv.Invalidate(true);
 			}

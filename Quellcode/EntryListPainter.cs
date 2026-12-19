@@ -36,11 +36,12 @@ namespace FluentTheme
 		private EmptyAreaPainter m_empty;
 
 		// Schalter zur Fehlersuche (Issue #12: auf einer Windows-Insider-Version blieben die Zeilen nach
-		// dem sekündlichen Aktualisieren durch KeePassOTP leer, erst ab 1.66). Standard: alles an.
+		// dem sekündlichen Aktualisieren durch KeePassOTP leer, erst ab 1.66). Standard: alles an außer
+		// EraseOnlyOutsideRows – das war die Ursache; ohne bleibt die Liste auch beim Überfahren ruhig.
 		/// <summary>Zeilen über einen Puffer zeichnen (seit 1.66).</summary>
 		internal static bool UseRowBuffer = true;
 		/// <summary>Beim Löschen des Hintergrunds die Zeilen auslassen (seit 1.66).</summary>
-		internal static bool EraseOnlyOutsideRows = true;
+		internal static bool EraseOnlyOutsideRows = false;
 		/// <summary>Doppelpufferung der Liste regelmäßig prüfen und neu setzen (seit 1.66).</summary>
 		internal static bool KeepDoubleBuffer = true;
 		/// <summary>Schaltet ein anderes Plugin das Zeichnen wieder ein (WM_SETREDRAW), die Liste sofort
@@ -202,10 +203,10 @@ namespace FluentTheme
 			{
 				string sw = string.Empty;
 				if(!UseRowBuffer) sw += " Zeilenpuffer aus;";
-				if(!EraseOnlyOutsideRows) sw += " Hintergrund ganz löschen;";
+				if(EraseOnlyOutsideRows) sw += " Hintergrund nur außerhalb der Zeilen;";
 				if(!KeepDoubleBuffer) sw += " Doppelpufferung nicht nachsetzen;";
 				if(!RedrawAfterUpdate) sw += " kein sofortiges Neuzeichnen;";
-				string r = ((sw.Length > 0) ? ("Fehlersuche Liste:" + sw.TrimEnd(';')) : string.Empty);
+				string r = ((sw.Length > 0) ? ("Entwickleroptionen:" + sw.TrimEnd(';')) : string.Empty);
 				if((s_dbSet == 0) && !s_dbGaveUp) return r;
 				return ((r.Length > 0) ? (r + Environment.NewLine) : string.Empty) +
 					"Doppelpufferung der Liste: " + s_dbSet.ToString() + "x neu gesetzt" +
