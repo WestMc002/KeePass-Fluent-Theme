@@ -26,6 +26,11 @@ namespace FluentTheme
 		private const string CfgAccent = "FluentTheme.Accent";
 		private const string CfgRowHeight = "FluentTheme.RowHeight";
 		private const string CfgToolbarSize = "FluentTheme.ToolbarSize"; // 0 = normal, 1 = groß, 2 = sehr groß
+		// Fehlersuche Eintragsliste (Issue #12), Standard jeweils an
+		private const string CfgDiagRowBuffer = "FluentTheme.Diag.RowBuffer";
+		private const string CfgDiagEraseOutside = "FluentTheme.Diag.EraseOutsideRows";
+		private const string CfgDiagKeepDb = "FluentTheme.Diag.KeepDoubleBuffer";
+		private const string CfgDiagRedraw = "FluentTheme.Diag.RedrawAfterUpdate";
 		private const string CfgDetails = "FluentTheme.ModernDetails";
 		private const string CfgHover = "FluentTheme.ListHover";
 		private const string CfgIcons = "FluentTheme.ModernIcons";
@@ -42,7 +47,7 @@ namespace FluentTheme
 		// Höhe der Detailansicht, die der Benutzer zuletzt selbst eingestellt hat (Trennlinie
 		// gezogen), in Pixeln bei 100 %; gilt nach dem Öffnen und Entsperren
 		private const string CfgUserDetailsH = "FluentTheme.DetailsUserHeight";
-		private const string CfgLanguage = "FluentTheme.Language"; // "" = automatisch, "de", "en"
+		private const string CfgLanguage = "FluentTheme.Language"; // "" = automatisch, sonst Sprachcode (de, en …)
 
 		/// <summary>Design ausgeschaltet: Das Plugin verändert nichts, es bietet nur den Menüpunkt
 		/// zum Wiedereinschalten an. Wirksam nach einem Neustart von KeePass.</summary>
@@ -585,6 +590,7 @@ namespace FluentTheme
 				}
 
 				// Eintragsliste
+				LoadListDiag();
 				if(m_painter != null)
 				{
 					m_painter.ExpiryDays = this.ExpiryDays;
@@ -1478,11 +1484,18 @@ namespace FluentTheme
 
 			// Sprache: gilt nach einem Neustart von KeePass (Menüs und Fenster sind schon aufgebaut)
 			ToolStripMenuItem miLang = new ToolStripMenuItem(L.T("Sprache"));
-			ToolStripMenuItem[] langItems = new ToolStripMenuItem[] {
-				new ToolStripMenuItem(L.T(L.KeePassGerman ? "Automatisch (Deutsch)" : "Automatisch (Englisch)")),
-				new ToolStripMenuItem("Deutsch"),
-				new ToolStripMenuItem("English") };
-			string[] langValues = new string[] { string.Empty, "de", "en" };
+			// Automatisch, dann alle Sprachen in fester Reihenfolge (Deutsch, Englisch, weitere), jeweils
+			// mit ihrem eigenen Namen
+			L.Language[] langs = L.Languages;
+			ToolStripMenuItem[] langItems = new ToolStripMenuItem[langs.Length + 1];
+			string[] langValues = new string[langs.Length + 1];
+			langItems[0] = new ToolStripMenuItem(L.F("Automatisch ({0})", L.AutoLanguage.NativeName));
+			langValues[0] = string.Empty;
+			for(int i = 0; i < langs.Length; ++i)
+			{
+				langItems[i + 1] = new ToolStripMenuItem(langs[i].NativeName);
+				langValues[i + 1] = langs[i].Code;
+			}
 			for(int i = 0; i < langItems.Length; ++i)
 			{
 				string val = langValues[i];
@@ -1493,6 +1506,21 @@ namespace FluentTheme
 			root.DropDownItems.Add(miLang);
 
 			root.DropDownItems.Add(new ToolStripSeparator());
+			// Fehlersuche Eintragsliste (Issue #12): einzelne Neuerungen seit 1.66 abschaltbar
+			ToolStripMenuItem miDiag = new ToolStripMenuItem(L.T("Fehlersuche Eintragsliste"));
+			ToolStripMenuItem miD1 = new ToolStripMenuItem(L.T("Zeilen gepuffert zeichnen"));
+			miD1.Click += delegate { ToggleListDiag(CfgDiagRowBuffer); };
+			ToolStripMenuItem miD2 = new ToolStripMenuItem(L.T("Hintergrund nur außerhalb der Zeilen löschen"));
+			miD2.Click += delegate { ToggleListDiag(CfgDiagEraseOutside); };
+			ToolStripMenuItem miD3 = new ToolStripMenuItem(L.T("Doppelpufferung der Liste nachsetzen"));
+			miD3.Click += delegate { ToggleListDiag(CfgDiagKeepDb); };
+			ToolStripMenuItem miD4 = new ToolStripMenuItem(L.T("Nach Aktualisierung durch andere Plugins sofort neu zeichnen"));
+			miD4.Click += delegate { ToggleListDiag(CfgDiagRedraw); };
+			miDiag.DropDownItems.Add(miD1);
+			miDiag.DropDownItems.Add(miD2);
+			miDiag.DropDownItems.Add(miD3);
+			miDiag.DropDownItems.Add(miD4);
+			root.DropDownItems.Add(miDiag);
 			ToolStripMenuItem miErr = new ToolStripMenuItem(L.T("Fehlerbericht kopieren"));
 			miErr.Click += delegate
 			{
@@ -1561,6 +1589,10 @@ namespace FluentTheme
 				foreach(ToolStripMenuItem mi in expiryItems) mi.Checked = ((int)mi.Tag == ed);
 				miIcons.Checked = this.ModernIcons;
 				miVersion.Checked = this.ShowVersion;
+				miD1.Checked = EntryListPainter.UseRowBuffer;
+				miD2.Checked = EntryListPainter.EraseOnlyOutsideRows;
+				miD3.Checked = EntryListPainter.KeepDoubleBuffer;
+				miD4.Checked = EntryListPainter.RedrawAfterUpdate;
 				string lang = this.LanguageSetting;
 				foreach(ToolStripMenuItem mi in langItems) mi.Checked = string.Equals((string)mi.Tag, lang, StringComparison.Ordinal);
 				miErr.Enabled = (!string.IsNullOrEmpty(s_lastError) || (s_toolbarInfo.Length > 0) ||
@@ -1575,8 +1607,8 @@ namespace FluentTheme
 		{
 			get
 			{
-				string v = (m_host.CustomConfig.GetString(CfgLanguage, string.Empty) ?? string.Empty).ToLowerInvariant();
-				return (((v == "de") || (v == "en")) ? v : string.Empty);
+				L.Language l = L.Find(m_host.CustomConfig.GetString(CfgLanguage, string.Empty));
+				return ((l != null) ? l.Code : string.Empty);
 			}
 		}
 
@@ -1691,6 +1723,25 @@ namespace FluentTheme
 				return s;
 			}
 			catch(Exception ex) { return "Symbolleiste: " + ex.Message; }
+		}
+
+		private void LoadListDiag()
+		{
+			EntryListPainter.UseRowBuffer = m_host.CustomConfig.GetBool(CfgDiagRowBuffer, true);
+			EntryListPainter.EraseOnlyOutsideRows = m_host.CustomConfig.GetBool(CfgDiagEraseOutside, true);
+			EntryListPainter.KeepDoubleBuffer = m_host.CustomConfig.GetBool(CfgDiagKeepDb, true);
+			EntryListPainter.RedrawAfterUpdate = m_host.CustomConfig.GetBool(CfgDiagRedraw, true);
+		}
+
+		private void ToggleListDiag(string key)
+		{
+			try
+			{
+				m_host.CustomConfig.SetBool(key, !m_host.CustomConfig.GetBool(key, true));
+				LoadListDiag();
+				if((m_lv != null) && m_lv.IsHandleCreated) m_lv.Invalidate(true);
+			}
+			catch(Exception ex) { Report(ex); }
 		}
 
 		private void SetToolbarSize(int v)

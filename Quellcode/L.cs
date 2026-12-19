@@ -13,33 +13,98 @@ using KeePass.Forms;
 namespace FluentTheme
 {
 	/// <summary>Sprache des Plugins. Es folgt der Sprache von KeePass: Deutsch, wenn KeePass auf
-	/// Deutsch eingestellt ist, sonst Englisch. Die Texte stehen im Code auf Deutsch; T() liefert
-	/// bei Englisch die Übersetzung aus der Tabelle unten (fehlt ein Eintrag, bleibt der deutsche Text).</summary>
-	internal static class L
+	/// Deutsch eingestellt ist, eine weitere unterstützte Sprache, wenn KeePass in ihr läuft, sonst
+	/// Englisch. Die Texte stehen im Code auf Deutsch; T() liefert die Übersetzung aus der Tabelle der
+	/// Sprache. Fehlt dort ein Eintrag, gilt der englische Text, fehlt auch der, der deutsche.
+	///
+	/// Weitere Sprachen: eine Tabelle wie s_en (deutscher Text → Übersetzung) in einer eigenen Datei
+	/// anlegen (z. B. L.pt.cs: partial class L mit einer Methode, die das Wörterbuch liefert) und unten
+	/// in s_languages eintragen. Reihenfolge immer: Deutsch, Englisch, dann Französisch, Spanisch,
+	/// Portugiesisch (Brasilien), Portugiesisch (Portugal), Italienisch, Russisch, Polnisch,
+	/// Niederländisch, Chinesisch (vereinfacht), Japanisch, Türkisch – nur die, die es gibt.
+	/// Portugiesisch: Solange es nur eine Fassung gibt, nimmt „Automatisch“ sie für jedes „pt“; mit der
+	/// zweiten Fassung „Automatisch“ zwischen Brasilien und Portugal unterscheiden (meldet KeePass nur
+	/// „pt“, den englischen Namen der KeePass-Sprachdatei auswerten).</summary>
+	internal static partial class L
 	{
-		private static bool s_en;
-		private static bool s_kpGerman;
-
-		/// <summary>KeePass selbst läuft auf Deutsch (für „Automatisch (Deutsch)“ im Menü).</summary>
-		public static bool KeePassGerman
+		/// <summary>Eine Sprache: Code (wie KeePass ihn nennt, ISO 639-1, z. B. „pt“), Name in der
+		/// Sprache selbst (für das Menü) und Tabelle (null für Deutsch, die Sprache des Codes).</summary>
+		internal sealed class Language
 		{
-			get { return s_kpGerman; }
+			public readonly string Code;
+			public readonly string NativeName;
+			public readonly Dictionary<string, string> Map;
+
+			public Language(string code, string nativeName, Dictionary<string, string> map)
+			{
+				Code = code;
+				NativeName = nativeName;
+				Map = map;
+			}
 		}
 
+		private static readonly Language[] s_languages;
+		private static Language s_cur;
+		private static Language s_auto;
+
+		static L()
+		{
+			// Reihenfolge siehe oben. Neue Sprachen hier eintragen (die Tabellen sind dann schon
+			// angelegt: Felder werden vor dem statischen Konstruktor gesetzt).
+			s_languages = new Language[] {
+				new Language("de", "Deutsch", null),
+				new Language("en", "English", s_en)
+			};
+			s_cur = s_languages[0];
+			s_auto = s_languages[0];
+		}
+
+		/// <summary>Alle Sprachen in der festen Reihenfolge (für das Menü).</summary>
+		public static Language[] Languages
+		{
+			get { return (Language[])s_languages.Clone(); }
+		}
+
+		/// <summary>Sprache, die „Automatisch“ gerade ergibt (nach der Sprache von KeePass).</summary>
+		public static Language AutoLanguage
+		{
+			get { return s_auto; }
+		}
+
+		/// <summary>Aktuelle Sprache ist nicht Deutsch (z. B. für das Datumsformat).</summary>
 		public static bool English
 		{
-			get { return s_en; }
+			get { return (s_cur.Map != null); }
 		}
 
-		/// <summary>Sprache festlegen. setting: „de“ oder „en“ fest, sonst automatisch nach der Sprache
-		/// von KeePass (KeePass.Program.Translation.Properties.Iso6391Code; ohne Sprachdatei ist KeePass
-		/// englisch, „en“). Abweichung von der globalen Vorgabe (Windows-Anzeigesprache): Das Plugin ist
-		/// Gast in KeePass und soll nicht in einer anderen Sprache erscheinen als KeePass selbst.</summary>
+		/// <summary>Code einer unterstützten Sprache zu einer Einstellung oder einem Code von KeePass,
+		/// sonst null. Vergleicht den ganzen Code und den Teil vor dem Bindestrich („pt-BR“ → „pt“).</summary>
+		public static Language Find(string code)
+		{
+			if(string.IsNullOrEmpty(code)) return null;
+			string c = code.Trim();
+			foreach(Language l in s_languages)
+				if(string.Equals(l.Code, c, StringComparison.OrdinalIgnoreCase)) return l;
+			int dash = c.IndexOfAny(new char[] { '-', '_' });
+			if(dash > 0)
+			{
+				string head = c.Substring(0, dash);
+				foreach(Language l in s_languages)
+					if(string.Equals(l.Code, head, StringComparison.OrdinalIgnoreCase)) return l;
+			}
+			return null;
+		}
+
+		/// <summary>Sprache festlegen. setting: Code einer unterstützten Sprache fest, sonst automatisch
+		/// nach der Sprache von KeePass (KeePass.Program.Translation.Properties.Iso6391Code; ohne
+		/// Sprachdatei ist KeePass englisch, „en“). Abweichung von der globalen Vorgabe
+		/// (Windows-Anzeigesprache): Das Plugin ist Gast in KeePass und soll nicht in einer anderen
+		/// Sprache erscheinen als KeePass selbst.</summary>
 		public static void Init(string setting)
 		{
 			Init();
-			if(string.Equals(setting, "de", StringComparison.OrdinalIgnoreCase)) s_en = false;
-			else if(string.Equals(setting, "en", StringComparison.OrdinalIgnoreCase)) s_en = true;
+			Language l = Find(setting);
+			if(l != null) s_cur = l;
 		}
 
 		public static void Init()
@@ -50,16 +115,14 @@ namespace FluentTheme
 				object tr = Get(prog, null, "Translation");
 				object props = ((tr != null) ? Get(tr.GetType(), tr, "Properties") : null);
 				string code = ((props != null) ? (Get(props.GetType(), props, "Iso6391Code") as string) : null);
-				if(code == null) code = string.Empty;
-				s_en = !code.StartsWith("de", StringComparison.OrdinalIgnoreCase);
-				s_kpGerman = !s_en;
+				s_auto = (Find(code) ?? Find("en"));
 			}
 			catch(Exception ex)
 			{
 				FluentThemeExt.Report(ex);
-				s_en = false;
-				s_kpGerman = true;
+				s_auto = s_languages[0];
 			}
+			s_cur = s_auto;
 		}
 
 		private static object Get(Type t, object o, string name)
@@ -73,12 +136,14 @@ namespace FluentTheme
 			return ((fi != null) ? fi.GetValue(o) : null);
 		}
 
-		/// <summary>Text in der aktuellen Sprache.</summary>
+		/// <summary>Text in der aktuellen Sprache (fehlt er, englisch, sonst deutsch).</summary>
 		public static string T(string de)
 		{
-			if(!s_en || (de == null)) return de;
-			string en;
-			return (s_map.TryGetValue(de, out en) ? en : de);
+			if((de == null) || (s_cur.Map == null)) return de;
+			string s;
+			if(s_cur.Map.TryGetValue(de, out s)) return s;
+			if((s_cur.Map != s_en) && s_en.TryGetValue(de, out s)) return s;
+			return de;
 		}
 
 		/// <summary>Text mit Platzhaltern {0}, {1} … in der aktuellen Sprache.</summary>
@@ -87,13 +152,14 @@ namespace FluentTheme
 			return string.Format(CultureInfo.CurrentCulture, T(de), args);
 		}
 
-		/// <summary>Datumsformat: deutsch TT.MM.JJJJ, englisch JJJJ-MM-TT (eindeutig).</summary>
+		/// <summary>Datumsformat: deutsch TT.MM.JJJJ, sonst JJJJ-MM-TT (eindeutig).</summary>
 		public static string DateFormat
 		{
-			get { return (s_en ? "yyyy-MM-dd" : "dd.MM.yyyy"); }
+			get { return (English ? "yyyy-MM-dd" : "dd.MM.yyyy"); }
 		}
 
-		private static readonly Dictionary<string, string> s_map = new Dictionary<string, string>(StringComparer.Ordinal)
+		/// <summary>Englisch. Auch Rückfall für Texte, die in einer anderen Sprache noch fehlen.</summary>
+		private static readonly Dictionary<string, string> s_en = new Dictionary<string, string>(StringComparer.Ordinal)
 		{
 			// Menü Fluent-Design
 			{ "Fluent-Design", "Fluent Design" },
@@ -117,6 +183,11 @@ namespace FluentTheme
 			{ "Groß", "Large" },
 			{ "Sehr groß", "Extra large" },
 			{ "Symbolleiste", "Toolbar" },
+			{ "Fehlersuche Eintragsliste", "Entry list troubleshooting" },
+			{ "Zeilen gepuffert zeichnen", "Draw rows buffered" },
+			{ "Hintergrund nur außerhalb der Zeilen löschen", "Erase background only outside rows" },
+			{ "Doppelpufferung der Liste nachsetzen", "Reapply list double buffering" },
+			{ "Nach Aktualisierung durch andere Plugins sofort neu zeichnen", "Redraw immediately after updates by other plugins" },
 			{ "Moderne Detailansicht", "Modern entry details" },
 			{ "Höhe der Detailansicht automatisch anpassen", "Adjust height of entry details automatically" },
 			{ "Weitere Protokolle in Zusatzfeldern anklickbar (ftp, ssh …)", "More protocols clickable in additional fields (ftp, ssh …)" },
@@ -150,8 +221,7 @@ namespace FluentTheme
 				"The report could not be shortened. Clear the check box to show it in full." },
 			{ "Kopieren", "Copy" },
 			{ "Sprache", "Language" },
-			{ "Automatisch (Deutsch)", "Automatic (German)" },
-			{ "Automatisch (Englisch)", "Automatic (English)" },
+			{ "Automatisch ({0})", "Automatic ({0})" },
 			{ "Die neue Sprache gilt nach einem Neustart von KeePass.",
 				"The new language applies after restarting KeePass." },
 			{ "Die Datei „{0}“ gibt es dort schon. Ersetzen?",

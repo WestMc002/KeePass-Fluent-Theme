@@ -76,6 +76,11 @@ namespace FluentTheme
 		[DllImport("user32.dll", EntryPoint = "SendMessageW")]
 		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+		[DllImport("user32.dll")]
+		private static extern bool ValidateRect(IntPtr hWnd, IntPtr lpRect);
+
+		private const int WM_PRINTCLIENT = 0x0318, PRF_CLIENT = 0x0004, PRF_ERASEBKGND = 0x0008;
+
 		private readonly Control m_c;
 		private Palette m_p;
 		private float m_s = 1f;
@@ -196,6 +201,16 @@ namespace FluentTheme
 					return;
 				}
 			}
+			// Datumsfeld: ganz in einem Bild zeichnen (Inhalt von Windows plus eigener Rand, Knopf,
+			// Datum) und in einem Schritt übertragen. Sonst zeichnete Windows beim Überfahren erst
+			// seinen Stand und das Plugin danach darüber – das Feld flackerte (Issue #14).
+			if((m.Msg == WM_PAINT) && (m_c is DateTimePicker) && (m_p != null) && (m.WParam == IntPtr.Zero))
+			{
+				bool ok = false;
+				try { ok = Paint(true); }
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+				if(ok) { m.Result = IntPtr.Zero; return; }
+			}
 			base.WndProc(ref m);
 			try
 			{
@@ -288,12 +303,14 @@ namespace FluentTheme
 				g.FillRectangle(b, rad, h - lh, w - 2 * rad, lh);
 		}
 
-		private void Paint()
+		/// <param name="withClient">Nur Datumsfeld bei WM_PAINT: auch den Inhalt von Windows in das Bild
+		/// holen (WM_PRINTCLIENT) und alles in einem Schritt übertragen. false, wenn das nicht ging.</param>
+		private bool Paint(bool withClient = false)
 		{
 			Palette p = m_p;
-			if((p == null) || (this.Handle == IntPtr.Zero)) return;
+			if((p == null) || (this.Handle == IntPtr.Zero)) return false;
 			RECT wr, cr;
-			if(!GetWindowRect(this.Handle, out wr) || !GetClientRect(this.Handle, out cr)) return;
+			if(!GetWindowRect(this.Handle, out wr) || !GetClientRect(this.Handle, out cr)) return false;
 			int w = wr.Right - wr.Left, h = wr.Bottom - wr.Top;
 			// Randbreite: tatsächlicher Nicht-Client-Rand (1 px bei FixedSingle, 2 px bei Fixed3D);
 			// ohne Rand (Datumsfeld) wird über den Inhalt gemalt
@@ -301,10 +318,10 @@ namespace FluentTheme
 			int by = ((nc >= 1) ? Math.Min(nc, Math.Max(1, GetSystemMetrics(SM_CYEDGE))) :
 				Math.Max(1, GetSystemMetrics(SM_CYEDGE)));
 			int bx = by;
-			if((w <= 2 * bx) || (h <= 2 * by)) return;
+			if((w <= 2 * bx) || (h <= 2 * by)) return false;
 
 			IntPtr hdc = GetWindowDC(this.Handle);
-			if(hdc == IntPtr.Zero) return;
+			if(hdc == IntPtr.Zero) return false;
 			if(!(m_c is DateTimePicker))
 			{
 				// Eingabefelder: Rand erst in ein Bild zeichnen und dann in einem Schritt übertragen.
@@ -327,7 +344,7 @@ namespace FluentTheme
 					}
 				}
 				finally { ReleaseDC(this.Handle, hdc); }
-				return;
+				return true;
 			}
 			// Datumsfeld: ebenfalls erst in ein Bild zeichnen und in einem Schritt übertragen – nur
 			// Rand, Knopf und (ohne Fokus) der Datumstext, der übrige Inhalt bleibt von Windows
@@ -339,6 +356,20 @@ namespace FluentTheme
 			try
 			{
 				using(Graphics gd = Graphics.FromHdc(hdc)) { dbmp.SetResolution(gd.DpiX, gd.DpiY); }
+				if(withClient)
+				{
+					// Inhalt von Windows (Datum, Markierung bei Fokus) zuerst ins Bild. Erkennungsfarbe
+					// vorher: Zeichnet das Feld nichts hinein, auf den bisherigen Weg zurückfallen.
+					Color mark = Color.FromArgb(255, 1, 254, 3);
+					using(Graphics gc = Graphics.FromImage(dbmp))
+					{
+						gc.Clear(mark);
+						IntPtr mdc = gc.GetHdc();
+						try { SendMessage(this.Handle, WM_PRINTCLIENT, mdc, new IntPtr(PRF_CLIENT | PRF_ERASEBKGND)); }
+						finally { gc.ReleaseHdc(mdc); }
+					}
+					if(dbmp.GetPixel(w / 2, h / 2).ToArgb() == mark.ToArgb()) return false;
+				}
 				using(Graphics g = Graphics.FromImage(dbmp))
 				{
 					// Nur den Rand bemalen, Inhalt und Scrollleisten bleiben unberührt
@@ -391,7 +422,7 @@ namespace FluentTheme
 				}
 				using(Graphics gw = Graphics.FromHdc(hdc))
 				{
-					gw.Clip = blit;
+					if(!withClient) gw.Clip = blit;
 					gw.DrawImage(dbmp, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel);
 				}
 			}
@@ -401,6 +432,8 @@ namespace FluentTheme
 				blit.Dispose();
 				ReleaseDC(this.Handle, hdc);
 			}
+			if(withClient) ValidateRect(this.Handle, IntPtr.Zero);
+			return true;
 		}
 	}
 }
