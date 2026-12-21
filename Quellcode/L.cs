@@ -17,14 +17,18 @@ namespace FluentTheme
 	/// Englisch. Die Texte stehen im Code auf Deutsch; T() liefert die Übersetzung aus der Tabelle der
 	/// Sprache. Fehlt dort ein Eintrag, gilt der englische Text, fehlt auch der, der deutsche.
 	///
-	/// Weitere Sprachen: eine Tabelle wie s_en (deutscher Text → Übersetzung) in einer eigenen Datei
-	/// anlegen (z. B. L.pt.cs: partial class L mit einer Methode, die das Wörterbuch liefert) und unten
-	/// in s_languages eintragen. Reihenfolge immer: Deutsch, Englisch, dann Französisch, Spanisch,
-	/// Portugiesisch (Brasilien), Portugiesisch (Portugal), Italienisch, Russisch, Polnisch,
-	/// Niederländisch, Chinesisch (vereinfacht), Japanisch, Türkisch – nur die, die es gibt.
-	/// Portugiesisch: Solange es nur eine Fassung gibt, nimmt „Automatisch“ sie für jedes „pt“; mit der
-	/// zweiten Fassung „Automatisch“ zwischen Brasilien und Portugal unterscheiden (meldet KeePass nur
-	/// „pt“, den englischen Namen der KeePass-Sprachdatei auswerten).</summary>
+	/// Referenz für die Regel „Texte und weitere Sprachen“ (Globale Richtlinien › Sprachen): L.cs
+	/// enthält nur die Technik, jede Sprache hat ihre Tabelle (deutscher Text → Übersetzung) in einer
+	/// eigenen Datei L.&lt;Code&gt;.cs (L.en.cs, z. B. L.pt-BR.cs: partial class L mit einem Feld s_ptBR)
+	/// und wird unten in s_languages eingetragen. Codes, Namen und Reihenfolge immer:
+	/// de Deutsch, en English, fr Français, es Español, pt-BR Português (Brasil),
+	/// pt-PT Português (Portugal), it Italiano, ru Русский, pl Polski, sk Slovenčina,
+	/// nl Nederlands, zh-Hans 简体中文, ja 日本語, tr Türkçe – nur die, die es gibt; gespeichert wird
+	/// der Code. Eine Sprache, die hier fehlt, ordnet vorher der Master-Chat ein.
+	/// Gleicher deutscher Text, verschiedene Übersetzung: T("Text", "Kontext"), Eintrag in der Tabelle
+	/// { K("Text", "Kontext"), "…" }; der Kontext wird nicht angezeigt.
+	/// Portugiesisch: Meldet KeePass nur „pt“, gilt die erste vorhandene Fassung (Brasilien vor
+	/// Portugal); mit beiden Fassungen den englischen Namen der KeePass-Sprachdatei auswerten.</summary>
 	internal static partial class L
 	{
 		/// <summary>Eine Sprache: Code (wie KeePass ihn nennt, ISO 639-1, z. B. „pt“), Name in der
@@ -49,8 +53,8 @@ namespace FluentTheme
 
 		static L()
 		{
-			// Reihenfolge siehe oben. Neue Sprachen hier eintragen (die Tabellen sind dann schon
-			// angelegt: Felder werden vor dem statischen Konstruktor gesetzt).
+			// Reihenfolge siehe oben. Neue Sprachen hier eintragen (die Tabellen in L.<Code>.cs sind
+			// dann schon angelegt: alle Feldinitialisierer laufen vor dem statischen Konstruktor).
 			s_languages = new Language[] {
 				new Language("de", "Deutsch", null),
 				new Language("en", "English", s_en)
@@ -78,7 +82,8 @@ namespace FluentTheme
 		}
 
 		/// <summary>Code einer unterstützten Sprache zu einer Einstellung oder einem Code von KeePass,
-		/// sonst null. Vergleicht den ganzen Code und den Teil vor dem Bindestrich („pt-BR“ → „pt“).</summary>
+		/// sonst null. Vergleicht den ganzen Code, dann den Teil vor dem Bindestrich („en-US“ → „en“),
+		/// dann für einen Code ohne Region die erste Sprache dieses Codes („pt“ → „pt-BR“).</summary>
 		public static Language Find(string code)
 		{
 			if(string.IsNullOrEmpty(code)) return null;
@@ -92,14 +97,20 @@ namespace FluentTheme
 				foreach(Language l in s_languages)
 					if(string.Equals(l.Code, head, StringComparison.OrdinalIgnoreCase)) return l;
 			}
+			else
+			{
+				string prefix = c + "-";
+				foreach(Language l in s_languages)
+					if(l.Code.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return l;
+			}
 			return null;
 		}
 
 		/// <summary>Sprache festlegen. setting: Code einer unterstützten Sprache fest, sonst automatisch
 		/// nach der Sprache von KeePass (KeePass.Program.Translation.Properties.Iso6391Code; ohne
-		/// Sprachdatei ist KeePass englisch, „en“). Abweichung von der globalen Vorgabe
-		/// (Windows-Anzeigesprache): Das Plugin ist Gast in KeePass und soll nicht in einer anderen
-		/// Sprache erscheinen als KeePass selbst.</summary>
+		/// Sprachdatei ist KeePass englisch, „en“). Für Plugins sehen die Richtlinien das so vor: Das
+		/// Plugin ist Gast in KeePass und erscheint in derselben Sprache wie KeePass. Ist diese Sprache
+		/// nicht vorhanden oder nicht lesbar, gilt Englisch.</summary>
 		public static void Init(string setting)
 		{
 			Init();
@@ -120,7 +131,7 @@ namespace FluentTheme
 			catch(Exception ex)
 			{
 				FluentThemeExt.Report(ex);
-				s_auto = s_languages[0];
+				s_auto = (Find("en") ?? s_languages[0]);
 			}
 			s_cur = s_auto;
 		}
@@ -139,10 +150,35 @@ namespace FluentTheme
 		/// <summary>Text in der aktuellen Sprache (fehlt er, englisch, sonst deutsch).</summary>
 		public static string T(string de)
 		{
-			if((de == null) || (s_cur.Map == null)) return de;
+			if(de == null) return null;
+			return Lookup(de, de);
+		}
+
+		/// <summary>Text mit Kontext, wenn derselbe deutsche Text je nach Stelle verschieden übersetzt
+		/// werden muss (z. B. „Neu“ als Menüpunkt und als Zustand). Der Kontext wird nie angezeigt, er
+		/// trennt nur die Einträge in der Tabelle; dort steht der Eintrag als { K("Text", "Kontext"),
+		/// "Übersetzung" }. Rückfall wie bei T: Zielsprache, Englisch (beide mit Kontext), dann der
+		/// deutsche Text.</summary>
+		public static string T(string de, string context)
+		{
+			if(de == null) return null;
+			if(string.IsNullOrEmpty(context)) return T(de);
+			return Lookup(K(de, context), de);
+		}
+
+		/// <summary>Tabellenschlüssel für einen Text mit Kontext: Kontext, Trennzeichen U+0004
+		/// (wie bei gettext), Text. Ohne Kontext ist der Schlüssel der deutsche Text selbst.</summary>
+		internal static string K(string de, string context)
+		{
+			return (context + "\u0004" + de);
+		}
+
+		private static string Lookup(string key, string de)
+		{
+			if(s_cur.Map == null) return de;
 			string s;
-			if(s_cur.Map.TryGetValue(de, out s)) return s;
-			if((s_cur.Map != s_en) && s_en.TryGetValue(de, out s)) return s;
+			if(s_cur.Map.TryGetValue(key, out s)) return s;
+			if((s_cur.Map != s_en) && s_en.TryGetValue(key, out s)) return s;
 			return de;
 		}
 
@@ -157,178 +193,5 @@ namespace FluentTheme
 		{
 			get { return (English ? "yyyy-MM-dd" : "dd.MM.yyyy"); }
 		}
-
-		/// <summary>Englisch. Auch Rückfall für Texte, die in einer anderen Sprache noch fehlen.</summary>
-		private static readonly Dictionary<string, string> s_en = new Dictionary<string, string>(StringComparer.Ordinal)
-		{
-			// Menü Fluent-Design
-			{ "Fluent-Design", "Fluent Design" },
-			{ "Wie Windows (automatisch)", "Like Windows (automatic)" },
-			{ "Hell", "Light" },
-			{ "Dunkel", "Dark" },
-			{ "Akzentfarbe", "Accent color" },
-			{ "Windows-Akzentfarbe (Standard)", "Windows accent color (default)" },
-			{ "Blau (wie Fensterpositionen)", "Blue" },
-			{ "Dunkelblau", "Dark blue" },
-			{ "Türkis", "Teal" },
-			{ "Grün", "Green" },
-			{ "Lila", "Purple" },
-			{ "Rot", "Red" },
-			{ "Orange", "Orange" },
-			{ "Eigene Farbe …", "Custom color …" },
-			{ "Zeilenhöhe", "Row height" },
-			{ "Sehr kompakt", "Very compact" },
-			{ "Kompakt", "Compact" },
-			{ "Normal", "Normal" },
-			{ "Groß", "Large" },
-			{ "Sehr groß", "Extra large" },
-			{ "Symbolleiste", "Toolbar" },
-			{ "Entwickleroptionen", "Developer options" },
-			{ "Zeilen gepuffert zeichnen", "Draw rows buffered" },
-			{ "Hintergrund nur außerhalb der Zeilen löschen", "Erase background only outside rows" },
-			{ "Doppelpufferung der Liste nachsetzen", "Reapply list double buffering" },
-			{ "Nach Aktualisierung durch andere Plugins sofort neu zeichnen", "Redraw immediately after updates by other plugins" },
-			{ "Moderne Detailansicht", "Modern entry details" },
-			{ "Höhe der Detailansicht automatisch anpassen", "Adjust height of entry details automatically" },
-			{ "Weitere Protokolle in Zusatzfeldern anklickbar (ftp, ssh …)", "More protocols clickable in additional fields (ftp, ssh …)" },
-			{ "Weitere Eigenschaften anzeigen (UUID, Verwendung, Gruppe)", "Show more properties (UUID, usage, group)" },
-			{ "Zuletzt verwendet", "Last used" },
-			{ "Verwendungen", "Usage count" },
-			{ "Versionen", "Versions" },
-			{ "Ältere Versionen im Verlauf", "Older versions in the history" },
-			{ "UUID kopieren", "Copy UUID" },
-			{ "Notizen anzeigen", "Show notes" },
-			{ "Notizen verbergen", "Hide notes" },
-			{ "Notizen der Gruppe „{0}“", "Notes of group \u201C{0}\u201D" },
-			{ "Angezeigtes Passwort wieder verbergen", "Hide revealed password again" },
-			{ "Nie", "Never" },
-			{ "Nach {0} Sekunden", "After {0} seconds" },
-			{ " (Standard)", " (default)" },
-			{ "Hover-Effekt in der Eintragsliste", "Hover effect in the entry list" },
-			{ "Ablaufende Einträge hervorheben", "Highlight expiring entries" },
-			{ "Abgelaufene Einträge durchstreichen", "Strike through expired entries" },
-			{ "Fensterrahmen der Dialoge wie im Hauptfenster", "Dialog window frames like the main window" },
-			{ "Nur abgelaufene", "Expired only" },
-			{ "Bis {0} Tage vorher", "Up to {0} days before" },
-			{ "Moderne Symbole in der Symbolleiste", "Modern toolbar icons" },
-			{ "Version in der Statusleiste", "Version in the status bar" },
-			{ "Fehlerbericht kopieren", "Copy error report" },
-			{ "Fehlerbericht", "Error report" },
-			{ "Diese Angaben helfen bei der Fehlersuche, z. B. in einem Issue auf GitHub. Bitte vor dem Teilen durchsehen.",
-				"This information helps with troubleshooting, e.g. in a GitHub issue. Please review it before sharing." },
-			{ "Pfade, Benutzer- und Datenbanknamen kürzen", "Shorten paths, user and database names" },
-			{ "Der Bericht ließ sich nicht kürzen. Ohne Haken wird er vollständig angezeigt.",
-				"The report could not be shortened. Clear the check box to show it in full." },
-			{ "Kopieren", "Copy" },
-			{ "Sprache", "Language" },
-			{ "Automatisch ({0})", "Automatic ({0})" },
-			{ "Die neue Sprache gilt nach einem Neustart von KeePass.",
-				"The new language applies after restarting KeePass." },
-			{ "Die Datei „{0}“ gibt es dort schon. Ersetzen?",
-				"The file \"{0}\" already exists there. Replace it?" },
-			{ "Der Fehlerbericht wurde in die Zwischenablage kopiert.", "The error report has been copied to the clipboard." },
-			{ "Info über Fluent Theme …", "About Fluent Theme …" },
-			{ "Fluent-Design einschalten", "Turn on Fluent design" },
-			{ "Fluent-Design ausschalten (KeePass-Standard)", "Turn off Fluent design (KeePass default)" },
-			{ "Das Fluent-Design ab dem nächsten Start von KeePass ausschalten?", "Turn off the Fluent design from the next start of KeePass?" },
-			{ "Das Fluent-Design ab dem nächsten Start von KeePass wieder einschalten?", "Turn the Fluent design back on from the next start of KeePass?" },
-			{ "Die Änderung wird nach einem Neustart von KeePass wirksam.", "The change takes effect after restarting KeePass." },
-			{ "Info über Fluent Theme", "About Fluent Theme" },
-
-			// Kopfzeilen von Gruppenbaum und Eintragsliste
-			{ "Gruppen", "Groups" },
-			{ "Einträge", "Entries" },
-			{ "Tag „{0}“", "Tag “{0}”" },
-			{ "{0} Eintrag", "{0} entry" },
-			{ "{0} Einträge", "{0} entries" },
-			{ "{0} ausgewählt", "{0} selected" },
-			{ "Tag: {0}", "Tag: {0}" },
-
-			// Ablauf-Badges
-			{ "Abgelaufen", "Expired" },
-			{ "heute", "today" },
-			{ "morgen", "tomorrow" },
-			{ "in {0} Tagen", "in {0} days" },
-
-			// Detailansicht
-			{ "Kopiert · Zwischenablage wird nach {0} s geleert", "Copied · clipboard will be cleared in {0} s" },
-			{ "Kopiert · wird nach {0} s geleert", "Copied · cleared in {0} s" },
-			{ "Kopiert", "Copied" },
-			{ "Detailansicht konnte nicht gezeichnet werden (Extras › Fluent-Design › Fehlerbericht kopieren).",
-				"Entry details could not be drawn (Tools › Fluent Design › Copy error report)." },
-			{ "{0} Einträge ausgewählt", "{0} entries selected" },
-			{ "Kein Eintrag ausgewählt", "No entry selected" },
-			{ "Alle Einträge mit dem Tag „{0}“ anzeigen", "Show all entries with the tag “{0}”" },
-			{ "(ohne Titel)", "(no title)" },
-			{ "Anmeldedaten", "Credentials" },
-			{ "Benutzername", "User name" },
-			{ "Passwort", "Password" },
-			{ "URL", "URL" },
-			{ "Benutzername kopieren", "Copy user name" },
-			{ "Passwort verbergen", "Hide password" },
-			{ "Passwort anzeigen", "Show password" },
-			{ "Passwort kopieren", "Copy password" },
-			{ "URL öffnen", "Open URL" },
-			{ "URL kopieren", "Copy URL" },
-			{ "Schwach", "Weak" },
-			{ "Mittel", "Medium" },
-			{ "Stark", "Strong" },
-			{ "Sehr stark", "Very strong" },
-			{ "Stärke nicht verfügbar", "Strength not available" },
-			{ "Kann nicht angezeigt werden", "Cannot be displayed" },
-			{ "Das Kopieren ist fehlgeschlagen. Der Wert liegt nicht in der Zwischenablage.", "Copying failed. The value is not in the clipboard." },
-			{ "Das Kopieren ist fehlgeschlagen, und die Zwischenablage ließ sich nicht leeren. Der Wert kann noch in der Zwischenablage liegen – bitte dort etwas anderes kopieren.", "Copying failed, and the clipboard could not be cleared. The value may still be in the clipboard – please copy something else there." },
-			{ "Die Adresse konnte nicht geöffnet werden.", "The address could not be opened." },
-			{ "Einmalcode", "One-time code" },
-			{ "Einmalcode kopieren", "Copy one-time code" },
-			{ "Klicken zum Kopieren", "Click to copy" },
-			{ "Weitere Felder", "Other fields" },
-			{ "Keine weiteren Felder", "No other fields" },
-			{ "Verbergen", "Hide" },
-			{ "Anzeigen", "Show" },
-			{ "Öffnen", "Open" },
-			{ "{0} kopieren", "Copy {0}" },
-			{ "Notizen und Info", "Notes and info" },
-			{ "Keine Notizen", "No notes" },
-			{ "Notizen kopieren", "Copy notes" },
-			{ "Weniger anzeigen", "Show less" },
-			{ "Mehr anzeigen", "Show more" },
-			{ "Erstellt", "Created" },
-			{ "Geändert", "Modified" },
-			{ "nie", "never" },
-			{ " (abgelaufen)", " (expired)" },
-			{ "Läuft ab", "Expires" },
-			{ "Anhänge", "Attachments" },
-			{ "Speichern unter …", "Save as …" },
-			{ "Öffnen: {0}", "Open: {0}" },
-			{ "Ziehen: Breite ändern · Doppelklick: gleich breit", "Drag: change width · Double-click: equal widths" },
-
-			// Anhang speichern
-			{ "Anhang speichern", "Save attachment" },
-			{ "Alle Dateien (*.*)|*.*", "All files (*.*)|*.*" },
-			{ "Der Anhang konnte nicht gespeichert werden. Bitte prüfen, ob der Ordner beschreibbar ist und die Datei nicht gerade geöffnet ist.",
-				"The attachment could not be saved. Please check that the folder is writable and the file is not open." },
-
-			// Meldungen
-			{ "Ja", "Yes" },
-			{ "Nein", "No" },
-			{ "Abbrechen", "Cancel" },
-			{ "Wiederholen", "Retry" },
-			{ "Ignorieren", "Ignore" },
-
-			// Info-Fenster
-			{ "Info über {0}", "About {0}" },
-			{ "Version {0}", "Version {0}" },
-			{ "Entwickler", "Developer" },
-			{ "Farbschema", "Color scheme" },
-			{ "Plugin", "Plugin" },
-			{ "Webseite", "Website" },
-			{ "Plugin-Ordner", "Plugin folder" },
-			{ "Schließen", "Close" },
-			{ "hell", "light" },
-			{ "dunkel", "dark" },
-			{ " (folgt Windows)", " (follows Windows)" },
-			{ " (fest eingestellt)", " (fixed)" }
-		};
 	}
 }

@@ -17,13 +17,13 @@ Autor: Günther Schoder · [www.westmc002.de](https://www.westmc002.de)
 
 Modernes Windows-11-Design für [KeePass 2.x](https://keepass.info/) – Hell/Dunkel, Windows-Akzentfarbe, Detailansicht mit Karten, Anzeige von TOTP-Einmalcodes und Ablauf-Hinweisen. Das gewohnte KeePass-Layout bleibt erhalten: Gruppenbaum links, Eintragsliste rechts, Detailansicht darunter.
 
-Das Plugin spricht **Deutsch und Englisch**: automatisch wie KeePass oder fest eingestellt unter **Extras › Fluent-Design › Sprache**.
+Das Plugin spricht **Deutsch und Englisch**: automatisch wie KeePass oder fest eingestellt unter **Extras › Fluent-Design › Sprache**. Weitere Sprachen kommen dazu, wenn jemand eine Übersetzung beisteuert – Angebote gern als [Issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
 
 ## Funktionen
 
 - **Windows-11-Farben** im hellen und dunklen Modus – folgt Windows oder fest eingestellt
 - **Windows-Akzentfarbe** oder eine eigene Akzentfarbe
-- **Moderne Oberfläche:** Menüs mit abgerundeten Ecken, farbige Fluent-Symbole in der Symbolleiste, Registerkarten, schmale Scrollleisten, modernes Suchfeld mit Lupe, Meldungen und Tooltips im selben Design
+- **Moderne Oberfläche:** Menüs mit abgerundeten Ecken, farbige Fluent-Symbole in der Symbolleiste (Normal, Groß oder Sehr groß), Registerkarten, schmale Scrollleisten, modernes Suchfeld mit Lupe, Meldungen und Tooltips im selben Design
 - **Gruppenbaum und Eintragsliste** mit abgerundeter Auswahl, Akzentstreifen und Hover-Effekt; Zeilenhöhe einstellbar
 - **Ablauf-Hinweise:** rotes Badge „Abgelaufen“, oranges Badge „in x Tagen“ (Zeitspanne einstellbar); Durchstreichen abgelaufener Einträge abschaltbar
 - **Detailansicht als Karten**
@@ -41,7 +41,7 @@ Das Plugin spricht **Deutsch und Englisch**: automatisch wie KeePass oder fest e
 - **Kartenbreiten verstellbar:** Lücke zwischen den Karten mit der Maus ziehen; Doppelklick macht sie wieder gleich breit
 - **Gestaltete KeePass-Dialoge:** Kopfbereich, Registerkarten, Inhalt auf einer Karte, einheitliche Eingabefelder mit Akzentlinie, Qualitätsbalken in Ampelfarben, Knöpfe – gilt für alle KeePass-Dialoge (Eintrag, Gruppe, Optionen, Passwort-Generator …), mit demselben Fensterrahmen wie das Hauptfenster; auch Registerkarten anderer Plugins werden gestaltet
 
-Alle Einstellungen: **Extras › Fluent-Design**. Dort lässt sich das Design auch ausschalten (KeePass-Standard, nach einem Neustart von KeePass).
+Alle Einstellungen: **Extras › Fluent-Design**. Dort lässt sich das Design auch ausschalten (KeePass-Standard, nach einem Neustart von KeePass). Hält man beim Öffnen des Menüs die Umschalttaste gedrückt, erscheinen zusätzlich die **Entwickleroptionen** – Schalter zum Eingrenzen von Darstellungsproblemen, normalerweise nicht nötig.
 
 ## Installation
 

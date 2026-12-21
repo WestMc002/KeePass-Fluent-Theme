@@ -17,13 +17,13 @@ Author: Günther Schoder · [www.westmc002.de](https://www.westmc002.de)
 
 Modern Windows 11 look for [KeePass 2.x](https://keepass.info/) – light/dark mode, Windows accent color, entry details as cards, display of TOTP one-time codes and expiry hints. The familiar KeePass layout stays: group tree on the left, entry list on the right, entry details below.
 
-The plugin speaks **German and English**: automatically like KeePass, or set permanently under **Tools › Fluent Design › Language**.
+The plugin speaks **German and English**: automatically like KeePass, or set permanently under **Tools › Fluent Design › Language**. More languages are added when someone contributes a translation – offers are welcome as an [issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
 
 ## Features
 
 - **Windows 11 colors** in light and dark mode – follows Windows or fixed
 - **Windows accent color** or a custom accent color
-- **Modern interface:** menus with rounded corners, colored Fluent icons in the toolbar, tabs, slim scroll bars, modern search box with magnifier, messages and tooltips in the same design
+- **Modern interface:** menus with rounded corners, colored Fluent icons in the toolbar (Normal, Large or Extra large), tabs, slim scroll bars, modern search box with magnifier, messages and tooltips in the same design
 - **Group tree and entry list** with rounded selection, accent bar and hover effect; adjustable row height
 - **Expiry hints:** red badge “Expired”, orange badge “in x days” (time span adjustable); striking through expired entries can be turned off
 - **Entry details as cards**
@@ -41,7 +41,7 @@ The plugin speaks **German and English**: automatically like KeePass, or set per
 - **Adjustable card widths:** drag the gap between the cards; double-click resets to equal widths
 - **Restyled KeePass dialogs:** header, tabs, content on a card, consistent input fields with accent line, quality bar in traffic-light colors, buttons – for all KeePass dialogs (entry, group, options, password generator …), with the same window frame as the main window; tabs added by other plugins are styled too
 
-All settings: **Tools › Fluent Design**. There you can also turn the design off (KeePass default, after a restart of KeePass).
+All settings: **Tools › Fluent Design**. There you can also turn the design off (KeePass default, after a restart of KeePass). If you hold down Shift while opening the menu, the **developer options** also appear – switches for narrowing down display problems, normally not needed.
 
 ## Installation
 
