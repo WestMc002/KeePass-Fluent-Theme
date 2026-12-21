@@ -12,55 +12,63 @@ using KeePass.Forms;
 
 namespace FluentTheme
 {
-	/// <summary>Sprache des Plugins. Es folgt der Sprache von KeePass: Deutsch, wenn KeePass auf
-	/// Deutsch eingestellt ist, eine weitere unterstützte Sprache, wenn KeePass in ihr läuft, sonst
-	/// Englisch. Die Texte stehen im Code auf Deutsch; T() liefert die Übersetzung aus der Tabelle der
-	/// Sprache. Fehlt dort ein Eintrag, gilt der englische Text, fehlt auch der, der deutsche.
+	/// <summary>Sprache des Plugins. Die Texte stehen im Code auf Deutsch; T() liefert die Übersetzung
+	/// aus der Tabelle der aktuellen Sprache. Fehlt dort ein Eintrag, gilt der englische Text, fehlt
+	/// auch der, der deutsche.
 	///
-	/// Referenz für die Regel „Texte und weitere Sprachen“ (Globale Richtlinien › Sprachen): L.cs
-	/// enthält nur die Technik, jede Sprache hat ihre Tabelle (deutscher Text → Übersetzung) in einer
-	/// eigenen Datei L.&lt;Code&gt;.cs (L.en.cs, z. B. L.pt-BR.cs: partial class L mit einem Feld s_ptBR)
-	/// und wird unten in s_languages eingetragen. Codes, Namen und Reihenfolge immer:
-	/// de Deutsch, en English, fr Français, es Español, pt-BR Português (Brasil),
-	/// pt-PT Português (Portugal), it Italiano, ru Русский, pl Polski, sk Slovenčina,
-	/// nl Nederlands, zh-Hans 简体中文, ja 日本語, tr Türkçe – nur die, die es gibt; gespeichert wird
-	/// der Code. Eine Sprache, die hier fehlt, ordnet vorher der Master-Chat ein.
-	/// Gleicher deutscher Text, verschiedene Übersetzung: T("Text", "Kontext"), Eintrag in der Tabelle
-	/// { K("Text", "Kontext"), "…" }; der Kontext wird nicht angezeigt.
-	/// Portugiesisch: Meldet KeePass nur „pt“, gilt die erste vorhandene Fassung (Brasilien vor
-	/// Portugal); mit beiden Fassungen den englischen Namen der KeePass-Sprachdatei auswerten.</summary>
+	/// Referenz für die Regel „Texte und weitere Sprachen“ und die einheitliche Technik in L.cs
+	/// (Globale Richtlinien › Sprachen): L.cs enthält nur die Technik, jede Sprache hat ihre Tabelle
+	/// (deutscher Text → Übersetzung) in einer eigenen Datei L.&lt;Code&gt;.cs als Methode mit dem Code
+	/// ohne Bindestrich, Anfang groß (L.en.cs: En(), L.pt-BR.cs: PtBR(), L.zh-Hans.cs: ZhHans()), und
+	/// wird unten in s_languages eingetragen. Ein Eintrag steht in einer Zeile: { "Text", "…" }, (mit
+	/// Komma, auch der letzte; so liest ihn Globale Vorgaben\Werkzeuge\Uebersetzung.py).
+	/// Codes, Namen und Reihenfolge immer: de Deutsch, en English, fr Français, es Español,
+	/// pt-BR Português (Brasil), pt-PT Português (Portugal), it Italiano, ru Русский, pl Polski,
+	/// sk Slovenčina, nl Nederlands, zh-Hans 简体中文, ja 日本語, tr Türkçe – nur die, die es gibt.
+	/// Eine Sprache, die hier fehlt, ordnet vorher der Master-Chat ein.
+	/// Gespeichert wird der Code oder „Auto“ (AutoSetting); ParseSetting liest auch alte Werte.
+	/// „Automatisch“ folgt der Sprache von KeePass (das Plugin ist Gast in KeePass); ist sie nicht
+	/// vorhanden oder nicht lesbar, gilt Englisch. Meldet KeePass nur „pt“, gilt die erste vorhandene
+	/// Fassung (Brasilien vor Portugal); mit beiden Fassungen den englischen Namen der
+	/// KeePass-Sprachdatei auswerten.
+	/// Gleicher deutscher Text, verschiedene Übersetzung: T("Text", "Kontext") bzw. mit Platzhaltern
+	/// FC("Text {0}", "Kontext", wert); Eintrag in der Tabelle { K("Text", "Kontext"), "…" },. Der
+	/// Kontext wird nicht angezeigt.</summary>
 	internal static partial class L
 	{
-		/// <summary>Eine Sprache: Code (wie KeePass ihn nennt, ISO 639-1, z. B. „pt“), Name in der
-		/// Sprache selbst (für das Menü) und Tabelle (null für Deutsch, die Sprache des Codes).</summary>
+		/// <summary>Eine Sprache: Code (z. B. „en“, „pt-BR“), Name in der Sprache selbst (für das
+		/// Menü) und Tabelle (null für Deutsch, die Sprache des Codes).</summary>
 		internal sealed class Language
 		{
 			public readonly string Code;
-			public readonly string NativeName;
-			public readonly Dictionary<string, string> Map;
+			public readonly string Name;
+			public readonly Dictionary<string, string> Table;
 
-			public Language(string code, string nativeName, Dictionary<string, string> map)
+			public Language(string code, string name, Dictionary<string, string> table)
 			{
 				Code = code;
-				NativeName = nativeName;
-				Map = map;
+				Name = name;
+				Table = table;
 			}
 		}
 
+		/// <summary>Gespeicherter Wert für „Automatisch“.</summary>
+		public const string AutoSetting = "Auto";
+
 		private static readonly Language[] s_languages;
+		private static readonly Language s_en;
 		private static Language s_cur;
-		private static Language s_auto;
 
 		static L()
 		{
-			// Reihenfolge siehe oben. Neue Sprachen hier eintragen (die Tabellen in L.<Code>.cs sind
-			// dann schon angelegt: alle Feldinitialisierer laufen vor dem statischen Konstruktor).
+			// Reihenfolge siehe oben. Neue Sprachen hier eintragen, die Tabelle als Methode aus
+			// L.<Code>.cs.
 			s_languages = new Language[] {
 				new Language("de", "Deutsch", null),
-				new Language("en", "English", s_en)
+				new Language("en", "English", En())
 			};
+			s_en = s_languages[1];
 			s_cur = s_languages[0];
-			s_auto = s_languages[0];
 		}
 
 		/// <summary>Alle Sprachen in der festen Reihenfolge (für das Menü).</summary>
@@ -69,21 +77,21 @@ namespace FluentTheme
 			get { return (Language[])s_languages.Clone(); }
 		}
 
-		/// <summary>Sprache, die „Automatisch“ gerade ergibt (nach der Sprache von KeePass).</summary>
-		public static Language AutoLanguage
+		/// <summary>Aktuelle Sprache.</summary>
+		public static Language Current
 		{
-			get { return s_auto; }
+			get { return s_cur; }
 		}
 
-		/// <summary>Aktuelle Sprache ist nicht Deutsch (z. B. für das Datumsformat).</summary>
-		public static bool English
+		/// <summary>Aktuelle Sprache ist Deutsch.</summary>
+		public static bool German
 		{
-			get { return (s_cur.Map != null); }
+			get { return (s_cur.Table == null); }
 		}
 
-		/// <summary>Code einer unterstützten Sprache zu einer Einstellung oder einem Code von KeePass,
-		/// sonst null. Vergleicht den ganzen Code, dann den Teil vor dem Bindestrich („en-US“ → „en“),
-		/// dann für einen Code ohne Region die erste Sprache dieses Codes („pt“ → „pt-BR“).</summary>
+		/// <summary>Unterstützte Sprache zu einem Code, sonst null. Vergleicht den ganzen Code, dann den
+		/// Teil vor dem Bindestrich („en-US“ → „en“), dann für einen Code ohne Region die erste Sprache
+		/// dieses Codes („pt“ → „pt-BR“).</summary>
 		public static Language Find(string code)
 		{
 			if(string.IsNullOrEmpty(code)) return null;
@@ -106,34 +114,49 @@ namespace FluentTheme
 			return null;
 		}
 
-		/// <summary>Sprache festlegen. setting: Code einer unterstützten Sprache fest, sonst automatisch
-		/// nach der Sprache von KeePass (KeePass.Program.Translation.Properties.Iso6391Code; ohne
-		/// Sprachdatei ist KeePass englisch, „en“). Für Plugins sehen die Richtlinien das so vor: Das
-		/// Plugin ist Gast in KeePass und erscheint in derselben Sprache wie KeePass. Ist diese Sprache
-		/// nicht vorhanden oder nicht lesbar, gilt Englisch.</summary>
-		public static void Init(string setting)
+		/// <summary>Gespeicherten Wert in die Schreibweise der Einstellung bringen: Code einer
+		/// unterstützten Sprache („de“, „en“ …) oder AutoSetting. Liest auch alte Werte: leer
+		/// (bis 1.81 für „Automatisch“) und Großschreibung wie „DE“/„EN“. Unbekanntes gilt als
+		/// automatisch.</summary>
+		public static string ParseSetting(string value)
 		{
-			Init();
-			Language l = Find(setting);
-			if(l != null) s_cur = l;
+			if(string.IsNullOrEmpty(value)) return AutoSetting;
+			string v = value.Trim();
+			if(string.Equals(v, AutoSetting, StringComparison.OrdinalIgnoreCase)) return AutoSetting;
+			Language l = Find(v);
+			return ((l != null) ? l.Code : AutoSetting);
 		}
 
-		public static void Init()
+		/// <summary>Sprache, die eine Einstellung ergibt. „Auto“: die Sprache von KeePass
+		/// (KeePass.Program.Translation.Properties.Iso6391Code; ohne Sprachdatei ist KeePass
+		/// englisch, „en“), ist sie nicht vorhanden oder nicht lesbar, Englisch.</summary>
+		public static Language Resolve(string setting)
 		{
+			string s = ParseSetting(setting);
+			if(!string.Equals(s, AutoSetting, StringComparison.Ordinal))
+			{
+				Language l = Find(s);
+				if(l != null) return l;
+			}
 			try
 			{
 				Type prog = typeof(MainForm).Assembly.GetType("KeePass.Program");
 				object tr = Get(prog, null, "Translation");
 				object props = ((tr != null) ? Get(tr.GetType(), tr, "Properties") : null);
 				string code = ((props != null) ? (Get(props.GetType(), props, "Iso6391Code") as string) : null);
-				s_auto = (Find(code) ?? Find("en"));
+				return (Find(code) ?? s_en);
 			}
 			catch(Exception ex)
 			{
 				FluentThemeExt.Report(ex);
-				s_auto = (Find("en") ?? s_languages[0]);
+				return s_en;
 			}
-			s_cur = s_auto;
+		}
+
+		/// <summary>Sprache nach einer Einstellung festlegen (Code oder AutoSetting).</summary>
+		public static void Set(string setting)
+		{
+			s_cur = Resolve(setting);
 		}
 
 		private static object Get(Type t, object o, string name)
@@ -157,7 +180,7 @@ namespace FluentTheme
 		/// <summary>Text mit Kontext, wenn derselbe deutsche Text je nach Stelle verschieden übersetzt
 		/// werden muss (z. B. „Neu“ als Menüpunkt und als Zustand). Der Kontext wird nie angezeigt, er
 		/// trennt nur die Einträge in der Tabelle; dort steht der Eintrag als { K("Text", "Kontext"),
-		/// "Übersetzung" }. Rückfall wie bei T: Zielsprache, Englisch (beide mit Kontext), dann der
+		/// "Übersetzung" },. Rückfall wie bei T: Zielsprache, Englisch (beide mit Kontext), dann der
 		/// deutsche Text.</summary>
 		public static string T(string de, string context)
 		{
@@ -175,10 +198,10 @@ namespace FluentTheme
 
 		private static string Lookup(string key, string de)
 		{
-			if(s_cur.Map == null) return de;
+			if(s_cur.Table == null) return de;
 			string s;
-			if(s_cur.Map.TryGetValue(key, out s)) return s;
-			if((s_cur.Map != s_en) && s_en.TryGetValue(key, out s)) return s;
+			if(s_cur.Table.TryGetValue(key, out s)) return s;
+			if((s_cur != s_en) && s_en.Table.TryGetValue(key, out s)) return s;
 			return de;
 		}
 
@@ -188,10 +211,23 @@ namespace FluentTheme
 			return string.Format(CultureInfo.CurrentCulture, T(de), args);
 		}
 
-		/// <summary>Datumsformat: deutsch TT.MM.JJJJ, sonst JJJJ-MM-TT (eindeutig).</summary>
-		public static string DateFormat
+		/// <summary>Text mit Kontext und Platzhaltern (eigener Name, weil F("Text", "Kontext")
+		/// mehrdeutig wäre).</summary>
+		public static string FC(string de, string context, params object[] args)
 		{
-			get { return (English ? "yyyy-MM-dd" : "dd.MM.yyyy"); }
+			return string.Format(CultureInfo.CurrentCulture, T(de, context), args);
+		}
+
+		/// <summary>Datum: deutsch TT.MM.JJJJ, sonst JJJJ-MM-TT (eindeutig in jeder Sprache).</summary>
+		public static string Date(DateTime value)
+		{
+			return value.ToString(German ? "dd.MM.yyyy" : "yyyy-MM-dd", CultureInfo.InvariantCulture);
+		}
+
+		/// <summary>Datum mit Uhrzeit (HH:mm), Datum wie Date.</summary>
+		public static string DateTimeText(DateTime value)
+		{
+			return (Date(value) + " " + value.ToString("HH:mm", CultureInfo.InvariantCulture));
 		}
 	}
 }

@@ -127,7 +127,7 @@ namespace FluentTheme
 			try
 			{
 				dll = typeof(AboutDialog).Assembly.Location;
-				built = File.GetLastWriteTime(dll).ToString(L.DateFormat);
+				built = L.Date(File.GetLastWriteTime(dll));
 			}
 			catch(Exception) { }
 			string dir = string.Empty;

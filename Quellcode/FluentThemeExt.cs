@@ -47,7 +47,7 @@ namespace FluentTheme
 		// Höhe der Detailansicht, die der Benutzer zuletzt selbst eingestellt hat (Trennlinie
 		// gezogen), in Pixeln bei 100 %; gilt nach dem Öffnen und Entsperren
 		private const string CfgUserDetailsH = "FluentTheme.DetailsUserHeight";
-		private const string CfgLanguage = "FluentTheme.Language"; // "" = automatisch, sonst Sprachcode (de, en …)
+		private const string CfgLanguage = "FluentTheme.Language"; // "Auto" (bis 1.81 leer) oder Sprachcode (de, en …)
 
 		/// <summary>Design ausgeschaltet: Das Plugin verändert nichts, es bietet nur den Menüpunkt
 		/// zum Wiedereinschalten an. Wirksam nach einem Neustart von KeePass.</summary>
@@ -175,8 +175,8 @@ namespace FluentTheme
 		{
 			if(host == null) return false;
 			m_host = host;
-			// Sprache: automatisch wie KeePass oder fest Deutsch/Englisch (Extras › Fluent-Design › Sprache)
-			L.Init(host.CustomConfig.GetString(CfgLanguage, string.Empty));
+			// Sprache: automatisch wie KeePass oder fest eingestellt (Extras › Fluent-Design › Sprache)
+			L.Set(host.CustomConfig.GetString(CfgLanguage, L.AutoSetting));
 			// Hilfsdateien vom Anhang-Speichern, die nach einem Absturz liegen geblieben sind
 			System.Threading.ThreadPool.QueueUserWorkItem(delegate { KpCompat.CleanupExportTemps(); });
 
@@ -190,7 +190,7 @@ namespace FluentTheme
 				// Niemals mit den echten Einstellungen des Benutzers: sofort beenden, nichts speichern
 				if(!ScreenshotRunner.UsesLocalConfig(shotDir)) Environment.Exit(1);
 				ScreenshotRunner.PrepareConfig();
-				L.Init("de"); // Screenshots für GitHub immer auf Deutsch
+				L.Set("de"); // Screenshots für GitHub immer auf Deutsch
 			}
 			else if(host.CustomConfig.GetBool(CfgDisabled, false))
 			{
@@ -1489,11 +1489,11 @@ namespace FluentTheme
 			L.Language[] langs = L.Languages;
 			ToolStripMenuItem[] langItems = new ToolStripMenuItem[langs.Length + 1];
 			string[] langValues = new string[langs.Length + 1];
-			langItems[0] = new ToolStripMenuItem(L.F("Automatisch ({0})", L.AutoLanguage.NativeName));
-			langValues[0] = string.Empty;
+			langItems[0] = new ToolStripMenuItem(L.F("Automatisch ({0})", L.Resolve(L.AutoSetting).Name));
+			langValues[0] = L.AutoSetting;
 			for(int i = 0; i < langs.Length; ++i)
 			{
-				langItems[i + 1] = new ToolStripMenuItem(langs[i].NativeName);
+				langItems[i + 1] = new ToolStripMenuItem(langs[i].Name);
 				langValues[i + 1] = langs[i].Code;
 			}
 			for(int i = 0; i < langItems.Length; ++i)
@@ -1612,8 +1612,7 @@ namespace FluentTheme
 		{
 			get
 			{
-				L.Language l = L.Find(m_host.CustomConfig.GetString(CfgLanguage, string.Empty));
-				return ((l != null) ? l.Code : string.Empty);
+				return L.ParseSetting(m_host.CustomConfig.GetString(CfgLanguage, L.AutoSetting));
 			}
 		}
 
