@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -150,7 +151,7 @@ namespace FluentTheme
 			folder.Click += delegate { Open(dir); };
 			InfoButton close = new InfoButton(L.T("Schließen"), null, true, p, k);
 			close.DialogResult = DialogResult.Cancel;
-			int gap = S(14);
+			int gap = S(10);
 			int total = web.Width + folder.Width + close.Width + 2 * gap;
 			int bx = (W - total) / 2;
 			web.Location = new Point(bx, y);
@@ -276,14 +277,17 @@ namespace FluentTheme
 			}
 		}
 
-		/// <summary>Runder Knopf mit Symbol. Primary = Akzentfarbe ausgefüllt, sonst Karte mit Rahmen.
-		/// Wird auch vom Meldungsfenster (MsgDialog) verwendet.</summary>
+		/// <summary>Knopf nach der globalen Regel „Knopfgröße und Aussehen“: 120 × 36 (bei längerem
+		/// Text breiter), Ecken 4, Text 10,5 pt halbfett, Symbol 16 × 16 links vom Text (× Skalierung).
+		/// Primary = Akzentfarbe ausgefüllt, sonst Karte mit Rahmen. Wird auch vom Meldungsfenster
+		/// (MsgDialog) und vom Fehlerbericht (ReportDialog) verwendet.</summary>
 		internal sealed class InfoButton : Button
 		{
 			private readonly Palette m_p;
 			private readonly float k;
 			private readonly bool m_primary;
 			private readonly string m_icon;
+			private readonly Font m_glyphFont; // null: Symbolschrift fehlt, Symbol aus IconFactory
 			private bool m_hover;
 			private bool m_down;
 
@@ -293,30 +297,87 @@ namespace FluentTheme
 				k = scale;
 				m_primary = primary;
 				m_icon = icon;
+				if(m_icon != null)
+				{
+					m_glyphFont = TryFont("Segoe Fluent Icons", 16f * k, FontStyle.Regular, GraphicsUnit.Pixel);
+					if(m_glyphFont == null) // Windows 10: gleiche Zeichen in der Vorgängerschrift
+						m_glyphFont = TryFont("Segoe MDL2 Assets", 16f * k, FontStyle.Regular, GraphicsUnit.Pixel);
+					if((m_glyphFont == null) && (m_icon == "copy")) m_icon = null; // nicht in IconFactory
+				}
 				this.Text = text;
 				SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
 					ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 				this.FlatStyle = FlatStyle.Flat;
 				this.FlatAppearance.BorderSize = 0;
-				this.Font = new Font("Segoe UI Semibold", 9.5f);
+				this.Font = (TryFont("Segoe UI Variable Text Semibold", 10.5f, FontStyle.Regular, GraphicsUnit.Point) ??
+					TryFont("Segoe UI Semibold", 10.5f, FontStyle.Regular, GraphicsUnit.Point) ??
+					new Font("Segoe UI", 10.5f, FontStyle.Bold));
 				this.Cursor = Cursors.Hand;
 				this.UseMnemonic = false;
-				int tw = TextRenderer.MeasureText(text, this.Font).Width;
-				int iw = ((m_icon == null) ? 0 : (int)Math.Round(26 * k));
-				this.Size = new Size(tw + iw + (int)Math.Round(36 * k), (int)Math.Round(40 * k));
+				int tw;
+				using(Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { tw = TextWidth(g); }
+				this.Size = new Size(Math.Max((int)Math.Round(120 * k), tw + IconWidth + (int)Math.Round(32 * k)),
+					(int)Math.Round(36 * k));
+			}
+
+			/// <summary>Knöpfe eines Fensters gleich breit machen (nach dem breitesten).</summary>
+			public static void SameWidth(IList<InfoButton> buttons)
+			{
+				int w = 0;
+				foreach(InfoButton b in buttons) w = Math.Max(w, b.Width);
+				foreach(InfoButton b in buttons) b.Width = w;
+			}
+
+			/// <summary>Schrift oder null, wenn sie nicht installiert ist (GDI+ nimmt sonst still eine
+			/// andere).</summary>
+			private static Font TryFont(string name, float size, FontStyle style, GraphicsUnit unit)
+			{
+				try
+				{
+					Font f = new Font(name, size, style, unit);
+					if(string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
+					f.Dispose();
+				}
+				catch(ArgumentException) { }
+				return null;
+			}
+
+			protected override void Dispose(bool disposing)
+			{
+				if(disposing && (m_glyphFont != null)) m_glyphFont.Dispose();
+				base.Dispose(disposing);
+			}
+
+			/// <summary>Symbol 16 und Abstand zum Text 8 (× Skalierung).</summary>
+			private int IconWidth
+			{
+				get { return ((m_icon == null) ? 0 : ((int)Math.Round(16 * k) + (int)Math.Round(8 * k))); }
+			}
+
+			/// <summary>Immer mit Graphics messen, sonst wird NoPadding nicht beachtet.</summary>
+			private int TextWidth(Graphics g)
+			{
+				return TextRenderer.MeasureText(g, this.Text, this.Font, new Size(int.MaxValue, int.MaxValue),
+					TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+			}
+
+			private static string Glyph(string icon)
+			{
+				switch(icon)
+				{
+					case "globe": return "\uE774";
+					case "open": return "\uE838"; // Ordner
+					case "copy": return "\uE8C8";
+					default: return string.Empty;
+				}
 			}
 
 			private Color PrimaryFill(int state)
 			{
-				// Wie Windows 11: hell = dunklere Akzentstufe, dunkel = hellere Akzentstufe
-				Color a = m_p.Accent;
-				if(m_p.Dark)
-				{
-					double t = ((state == 2) ? 0.30 : ((state == 1) ? 0.40 : 0.50));
-					return Palette.Blend(a, Color.White, t);
-				}
-				double d = ((state == 2) ? 0.40 : ((state == 1) ? 0.30 : 0.20));
-				return Palette.Blend(a, Color.Black, d);
+				// Globale Regel: Akzentfarbe mit weißem Text, hell und dunkel gleich; beim Darüberfahren
+				// und Drücken etwas dunkler
+				if(state == 0) return m_p.Accent;
+				return Palette.Blend(m_p.Accent, Color.Black, ((state == 2) ? 0.20 : 0.10));
 			}
 
 			protected override void OnMouseEnter(EventArgs e) { m_hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -351,13 +412,22 @@ namespace FluentTheme
 				Gfx.Fill(g, r, rad, fill);
 				Gfx.Stroke(g, r, rad, border);
 
-				int tw = TextRenderer.MeasureText(this.Text, this.Font).Width;
-				int iw = ((m_icon == null) ? 0 : (int)Math.Round(26 * k));
+				// Symbol und Text zusammen mittig
+				int tw = TextWidth(g);
+				int iw = IconWidth;
 				int x = (this.Width - tw - iw) / 2;
 				if(m_icon != null)
 				{
 					int gs = (int)Math.Round(16 * k);
-					using(Bitmap img = IconFactory.Create(m_icon, gs, text, 1.5f * k))
+					if(m_glyphFont != null)
+					{
+						TextRenderer.DrawText(g, Glyph(m_icon), m_glyphFont,
+							new Rectangle(x, (this.Height - gs) / 2, gs, gs), text,
+							TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+							TextFormatFlags.NoPadding | TextFormatFlags.NoClipping |
+							TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+					}
+					else using(Bitmap img = IconFactory.Create(m_icon, gs, text, 1.5f * k))
 					{
 						g.DrawImage(img, x, (this.Height - gs) / 2, gs, gs);
 					}

@@ -138,6 +138,26 @@ namespace FluentTheme
 			int oneLine = TextRenderer.MeasureText(msg, this.Font, new Size(int.MaxValue, int.MaxValue),
 				TextFormatFlags.NoPrefix).Width;
 			int W = Math.Max(S(420), Math.Min(S(600), textX + oneLine + pad + S(4)));
+
+			// Knöpfe in Windows-Reihenfolge, 120 × 36, gleich breit, Abstand 10, ohne Symbol (globale
+			// Regel „Meldungen und Rückfragen“); drei Knöpfe brauchen etwas mehr als 420
+			List<KeyValuePair<string, DialogResult>> list = ButtonList(buttons);
+			int defIndex = ((def == MessageBoxDefaultButton.Button3) ? 2 :
+				((def == MessageBoxDefaultButton.Button2) ? 1 : 0));
+			if(defIndex >= list.Count) defIndex = 0;
+			m_escResult = EscResult(buttons);
+			int gap = S(10);
+			List<AboutDialog.InfoButton> btns = new List<AboutDialog.InfoButton>();
+			for(int i = 0; i < list.Count; ++i)
+			{
+				AboutDialog.InfoButton b = new AboutDialog.InfoButton(list[i].Key, null, (i == defIndex), p, k);
+				b.DialogResult = list[i].Value;
+				btns.Add(b);
+			}
+			AboutDialog.InfoButton.SameWidth(btns);
+			int total = btns.Count * btns[0].Width + (btns.Count - 1) * gap;
+			W = Math.Max(W, total + 2 * pad);
+
 			int textW = W - textX - pad;
 			int textH = TextRenderer.MeasureText(msg, this.Font, new Size(textW, int.MaxValue), tf).Height;
 
@@ -155,25 +175,8 @@ namespace FluentTheme
 			this.Controls.Add(lbl);
 			if(hasGlyph) m_glyphRect = new Rectangle(pad, pad, glyph, glyph);
 
-			// Knöpfe in Windows-Reihenfolge, rechtsbündig
-			List<KeyValuePair<string, DialogResult>> list = ButtonList(buttons);
-			int defIndex = ((def == MessageBoxDefaultButton.Button3) ? 2 :
-				((def == MessageBoxDefaultButton.Button2) ? 1 : 0));
-			if(defIndex >= list.Count) defIndex = 0;
-			m_escResult = EscResult(buttons);
-
+			// Knöpfe rechtsbündig unten
 			int y = Math.Max(textY + textH, pad + glyph) + S(24);
-			int gap = S(8);
-			List<AboutDialog.InfoButton> btns = new List<AboutDialog.InfoButton>();
-			int total = 0;
-			for(int i = 0; i < list.Count; ++i)
-			{
-				AboutDialog.InfoButton b = new AboutDialog.InfoButton(list[i].Key, null, (i == defIndex), p, k);
-				b.Width = Math.Max(b.Width, S(110));
-				b.DialogResult = list[i].Value;
-				btns.Add(b);
-				total += b.Width + ((i > 0) ? gap : 0);
-			}
 			int x = W - pad - total;
 			foreach(AboutDialog.InfoButton b in btns)
 			{

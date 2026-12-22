@@ -256,6 +256,12 @@ namespace FluentTheme
 
 		private const int OBJ_REGION = 8;
 
+		[DllImport("gdi32.dll")]
+		private static extern int SelectClipRgn(IntPtr hdc, IntPtr hrgn);
+
+		[DllImport("gdi32.dll")]
+		private static extern int GetPixel(IntPtr hdc, int x, int y);
+
 		/// <summary>Region nach WM_NCPAINT freigeben. Windows kann sie beim Zeichnen übernommen und
 		/// selbst gelöscht haben (GetDCEx mit DCX_INTERSECTRGN) – dann nicht noch einmal löschen.</summary>
 		private static void FreeRegion(IntPtr rgn)
@@ -350,27 +356,33 @@ namespace FluentTheme
 			// Rand, Knopf und (ohne Fokus) der Datumstext, der übrige Inhalt bleibt von Windows
 			Region blit = new Region(new Rectangle(0, 0, w, h));
 			blit.Exclude(new Rectangle(bx, by, w - 2 * bx, h - 2 * by));
-			// ohne Alphakanal: Text per TextRenderer bliebe sonst durchsichtig; Auflösung wie der
-			// Bildschirm, damit Pfeil und Abstände gleich groß bleiben
-			Bitmap dbmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+			// Puffer mit echtem Gerätekontext, kein Bitmap: In ein Bitmap zeichnet TextRenderer über
+			// eine Zwischenfläche ohne den Hintergrund, die Kanten des Datums waren dadurch nicht
+			// geglättet und der Text sah doppelt gezeichnet aus (1.77 bis 1.82)
+			BufferedGraphicsContext ctx = new BufferedGraphicsContext();
+			BufferedGraphics buf = null;
 			try
 			{
-				using(Graphics gd = Graphics.FromHdc(hdc)) { dbmp.SetResolution(gd.DpiX, gd.DpiY); }
+				ctx.MaximumBuffer = new Size(w + 1, h + 1);
+				buf = ctx.Allocate(hdc, new Rectangle(0, 0, w, h));
+				Graphics g = buf.Graphics;
 				if(withClient)
 				{
 					// Inhalt von Windows (Datum, Markierung bei Fokus) zuerst ins Bild. Erkennungsfarbe
 					// vorher: Zeichnet das Feld nichts hinein, auf den bisherigen Weg zurückfallen.
 					Color mark = Color.FromArgb(255, 1, 254, 3);
-					using(Graphics gc = Graphics.FromImage(dbmp))
+					g.Clear(mark);
+					bool empty;
+					IntPtr mdc = g.GetHdc();
+					try
 					{
-						gc.Clear(mark);
-						IntPtr mdc = gc.GetHdc();
-						try { SendMessage(this.Handle, WM_PRINTCLIENT, mdc, new IntPtr(PRF_CLIENT | PRF_ERASEBKGND)); }
-						finally { gc.ReleaseHdc(mdc); }
+						int before = GetPixel(mdc, w / 2, h / 2);
+						SendMessage(this.Handle, WM_PRINTCLIENT, mdc, new IntPtr(PRF_CLIENT | PRF_ERASEBKGND));
+						empty = (GetPixel(mdc, w / 2, h / 2) == before);
 					}
-					if(dbmp.GetPixel(w / 2, h / 2).ToArgb() == mark.ToArgb()) return false;
+					finally { g.ReleaseHdc(mdc); }
+					if(empty) return false;
 				}
-				using(Graphics g = Graphics.FromImage(dbmp))
 				{
 					// Nur den Rand bemalen, Inhalt und Scrollleisten bleiben unberührt
 					g.SetClip(new Rectangle(bx, by, w - 2 * bx, h - 2 * by), CombineMode.Exclude);
@@ -420,15 +432,28 @@ namespace FluentTheme
 						}
 					}
 				}
-				using(Graphics gw = Graphics.FromHdc(hdc))
+				// In einem Schritt übertragen; ohne Windows-Inhalt nur die selbst gezeichneten Teile
+				if(withClient) buf.Render(hdc);
+				else
 				{
-					if(!withClient) gw.Clip = blit;
-					gw.DrawImage(dbmp, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel);
+					IntPtr rgn = IntPtr.Zero;
+					try
+					{
+						rgn = blit.GetHrgn(g);
+						SelectClipRgn(hdc, rgn);
+						buf.Render(hdc);
+					}
+					finally
+					{
+						SelectClipRgn(hdc, IntPtr.Zero);
+						if(rgn != IntPtr.Zero) DeleteObject(rgn);
+					}
 				}
 			}
 			finally
 			{
-				dbmp.Dispose();
+				if(buf != null) buf.Dispose();
+				ctx.Dispose();
 				blit.Dispose();
 				ReleaseDC(this.Handle, hdc);
 			}
