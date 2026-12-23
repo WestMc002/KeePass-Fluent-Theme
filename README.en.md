@@ -1,6 +1,6 @@
 # KeePass Fluent Theme
 
-[Deutsche Fassung](README.md) · **English**
+[Deutsche Fassung](README.md) · **English** · [中文版](README.zh.md)
 
 <table>
   <tr>
@@ -17,7 +17,7 @@ Author: Günther Schoder · [www.westmc002.de](https://www.westmc002.de)
 
 Modern Windows 11 look for [KeePass 2.x](https://keepass.info/) – light/dark mode, Windows accent color, entry details as cards, display of TOTP one-time codes and expiry hints. The familiar KeePass layout stays: group tree on the left, entry list on the right, entry details below.
 
-The plugin speaks **German and English**: automatically like KeePass, or set permanently under **Tools › Fluent Design › Language**. More languages are added when someone contributes a translation – offers are welcome as an [issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
+The plugin speaks **German, English and Chinese**: automatically like KeePass, or set permanently under **Tools › Fluent Design › Language**. More languages are added when someone contributes a translation – offers are welcome as an [issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
 
 ## Features
 
