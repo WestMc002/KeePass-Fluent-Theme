@@ -15,8 +15,9 @@ using KeePassLib.Security;
 namespace FluentTheme
 {
 	/// <summary>Zeitbasierte Einmalcodes (TOTP, RFC 6238) für die Detailansicht.
-	/// Liest die Felder, die KeePass selbst anlegt (TimeOtp-Secret-Base32 usw.), sowie
-	/// ein Feld „otp“ im Format von KeePassXC (otpauth://…) oder KeeOtp (key=…&amp;step=…).</summary>
+	/// Liest die Felder, die KeePass selbst anlegt (TimeOtp-Secret-Base32 usw.), ein Feld
+	/// „otp“ im Format von KeePassXC (otpauth://…) oder KeeOtp (key=…&amp;step=…) sowie die
+	/// Felder „TOTP Seed“ und „TOTP Settings“ von KeeTrayTOTP (beigesteuert von brokenpoems, PR #15).</summary>
 	internal sealed class Totp
 	{
 		// Der Schlüssel liegt nur verschlüsselt im Speicher (wie die Felder in KeePass) und wird
@@ -40,6 +41,8 @@ namespace FluentTheme
 		public int Digits = 6;
 		public int Period = 30;
 		public string Algorithm = "SHA1";
+		/// <summary>Steam Guard: 5 Zeichen aus einem eigenen Alphabet statt Ziffern.</summary>
+		public bool Steam;
 
 		/// <summary>Felder, aus denen das Geheimnis stammt (werden unter „Weitere Felder“ ausgeblendet).</summary>
 		public readonly List<string> SourceFields = new List<string>();
@@ -63,7 +66,8 @@ namespace FluentTheme
 			foreach(KeyValuePair<string, ProtectedString> kvp in pe.Strings)
 			{
 				if(kvp.Key.StartsWith("TimeOtp-Secret", StringComparison.OrdinalIgnoreCase) ||
-					string.Equals(kvp.Key, "otp", StringComparison.OrdinalIgnoreCase))
+					string.Equals(kvp.Key, "otp", StringComparison.OrdinalIgnoreCase) ||
+					string.Equals(kvp.Key, "TOTP Seed", StringComparison.OrdinalIgnoreCase))
 				{
 					if(!kvp.Value.IsEmpty) return true;
 				}
@@ -77,9 +81,12 @@ namespace FluentTheme
 			try
 			{
 				Totp t = FromKeePass(pe);
-				if(t == null) t = FromOtpField(pe);
+				// Auch weitersuchen, wenn ein Feld da ist, sein Schlüssel sich aber nicht lesen lässt
+				if((t == null) || !t.HasKey) t = FromOtpField(pe);
+				if((t == null) || !t.HasKey) t = FromKeeTrayTotp(pe);
 				if((t == null) || !t.HasKey) return null;
-				if((t.Digits < 6) || (t.Digits > 10)) t.Digits = 6;
+				if(t.Steam) t.Digits = 5;
+				else if((t.Digits < 6) || (t.Digits > 10)) t.Digits = 6;
 				if((t.Period < 1) || (t.Period > 3600)) t.Period = 30;
 				return t;
 			}
@@ -177,7 +184,9 @@ namespace FluentTheme
 				else if((c = ReadSecret(pe, "TimeOtp-Secret-Base64")) != null)
 				{
 					TrimRange(c, out a, out b);
-					t.Key = Convert.FromBase64CharArray(c, a, b - a);
+					// Ungültiges Base64: kein Schlüssel, die nächste Quelle wird geprüft
+					try { t.Key = Convert.FromBase64CharArray(c, a, b - a); }
+					catch(FormatException) { t.Key = null; }
 					t.SourceFields.Add("TimeOtp-Secret-Base64");
 				}
 				else return null;
@@ -192,6 +201,60 @@ namespace FluentTheme
 			foreach(string f in new string[] { "TimeOtp-Length", "TimeOtp-Period", "TimeOtp-Algorithm" })
 			{
 				if(pe.Strings.Get(f) != null) t.SourceFields.Add(f);
+			}
+			return t;
+		}
+
+		private const string SteamAlphabet = "23456789BCDFGHJKMNPQRTVWXY";
+
+		private static ProtectedString Find(PwEntry pe, string name, out string actualName)
+		{
+			foreach(KeyValuePair<string, ProtectedString> kvp in pe.Strings)
+			{
+				if(string.Equals(kvp.Key, name, StringComparison.OrdinalIgnoreCase))
+				{
+					actualName = kvp.Key;
+					return kvp.Value;
+				}
+			}
+			actualName = null;
+			return null;
+		}
+
+		/// <summary>KeeTrayTOTP: „TOTP Seed“ (Base32) und „TOTP Settings“ (Dauer;Länge;…). Steht bei
+		/// der Länge „S“, ist es Steam Guard (5 Zeichen, eigenes Alphabet).</summary>
+		private static Totp FromKeeTrayTotp(PwEntry pe)
+		{
+			string seedName;
+			ProtectedString seed = Find(pe, "TOTP Seed", out seedName);
+			if((seed == null) || seed.IsEmpty) return null;
+
+			Totp t = new Totp();
+			char[] c = seed.ReadChars();
+			try
+			{
+				int start, end;
+				TrimRange(c, out start, out end);
+				if(start >= end) return null;
+				t.Key = FromBase32(c, start, end);
+			}
+			finally { Wipe(c); }
+			t.SourceFields.Add(seedName);
+
+			string settingsName;
+			ProtectedString settings = Find(pe, "TOTP Settings", out settingsName);
+			if((settings != null) && !settings.IsEmpty)
+			{
+				string[] parts = settings.ReadString().Split(';');
+				int v;
+				if(int.TryParse(parts[0].Trim(), out v)) t.Period = v;
+				if(parts.Length > 1)
+				{
+					string len = parts[1].Trim();
+					if(string.Equals(len, "S", StringComparison.OrdinalIgnoreCase)) t.Steam = true;
+					else if(int.TryParse(len, out v)) t.Digits = v;
+				}
+				t.SourceFields.Add(settingsName);
 			}
 			return t;
 		}
@@ -307,6 +370,16 @@ namespace FluentTheme
 			finally { Array.Clear(key, 0, key.Length); }
 			int off = hash[hash.Length - 1] & 0x0F;
 			long bin = ((hash[off] & 0x7F) << 24) | (hash[off + 1] << 16) | (hash[off + 2] << 8) | hash[off + 3];
+			if(Steam)
+			{
+				char[] sc = new char[5];
+				for(int i = 0; i < sc.Length; ++i)
+				{
+					sc[i] = SteamAlphabet[(int)(bin % SteamAlphabet.Length)];
+					bin /= SteamAlphabet.Length;
+				}
+				return new string(sc);
+			}
 			long mod = 1;
 			for(int i = 0; i < Digits; ++i) mod *= 10;
 			string code = (bin % mod).ToString(CultureInfo.InvariantCulture).PadLeft(Digits, '0');

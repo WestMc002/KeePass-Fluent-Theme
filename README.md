@@ -17,7 +17,7 @@ Autor: Günther Schoder · [www.westmc002.de](https://www.westmc002.de)
 
 Modernes Windows-11-Design für [KeePass 2.x](https://keepass.info/) – Hell/Dunkel, Windows-Akzentfarbe, Detailansicht mit Karten, Anzeige von TOTP-Einmalcodes und Ablauf-Hinweisen. Das gewohnte KeePass-Layout bleibt erhalten: Gruppenbaum links, Eintragsliste rechts, Detailansicht darunter.
 
-Das Plugin spricht **Deutsch und Englisch**: automatisch wie KeePass oder fest eingestellt unter **Extras › Fluent-Design › Sprache**. Weitere Sprachen kommen dazu, wenn jemand eine Übersetzung beisteuert – Angebote gern als [Issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
+Das Plugin spricht **Deutsch, Englisch und vereinfachtes Chinesisch**: automatisch wie KeePass oder fest eingestellt unter **Extras › Fluent-Design › Sprache**. Weitere Sprachen kommen dazu, wenn jemand eine Übersetzung beisteuert – Angebote gern als [Issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
 
 ## Funktionen
 
@@ -28,7 +28,7 @@ Das Plugin spricht **Deutsch und Englisch**: automatisch wie KeePass oder fest e
 - **Ablauf-Hinweise:** rotes Badge „Abgelaufen“, oranges Badge „in x Tagen“ (Zeitspanne einstellbar); Durchstreichen abgelaufener Einträge abschaltbar
 - **Detailansicht als Karten**
   - Anmeldedaten mit Kopieren-, Anzeigen- und Öffnen-Knöpfen und Passwortstärke
-  - **Anzeige des Einmalcodes (TOTP)** mit Countdown und Kopieren-Knopf – liest die `TimeOtp-*`-Felder von KeePass sowie ein Feld `otp` im Format von KeePassXC/KeeOtp. Eingerichtet wird die Zwei-Faktor-Anmeldung weiterhin in KeePass bzw. einem TOTP-Plugin; das Fluent Theme zeigt den Code nur an.
+  - **Anzeige des Einmalcodes (TOTP)** mit Countdown und Kopieren-Knopf – liest die `TimeOtp-*`-Felder von KeePass, ein Feld `otp` im Format von KeePassXC/KeeOtp sowie die Felder `TOTP Seed`/`TOTP Settings` von KeeTrayTOTP (auch Steam-Guard-Codes). Eingerichtet wird die Zwei-Faktor-Anmeldung weiterhin in KeePass bzw. einem TOTP-Plugin; das Fluent Theme zeigt den Code nur an.
   - weitere Felder (z. B. „URL 2“), Links anklickbar
   - Notizen mit Kopieren-Knopf, lange Notizen aufklappbar
   - **Text markieren und einzeln kopieren** (Strg+C oder Rechtsklick) im Titel, in den Notizen, beim Benutzernamen und in den weiteren Feldern – nicht bei Passwörtern und geschützten Feldern
@@ -101,6 +101,10 @@ Die Bilder zeigen die deutsche Oberfläche mit einer Demo-Datenbank.
 | `Erstellen.bat` | Build-Skript |
 | `Liesmich.txt` / `ReadMe.txt` | Anleitung (Deutsch / Englisch) |
 | `keepass.version` | Versionsdatei für die Update-Prüfung von KeePass |
+
+## Dank
+
+brokenpoems – chinesische Übersetzung und Unterstützung für KeeTrayTOTP und Steam Guard ([PR #15](https://github.com/WestMc002/KeePass-Fluent-Theme/pull/15))
 
 ## Lizenz
 

@@ -51,8 +51,10 @@ Features
 - Entry details as cards:
   - credentials with copy, show and open buttons
   - one-time code (TOTP) with countdown and copy button for entries
-    with a 2FA secret (KeePass fields "TimeOtp-Secret-..." or an "otp"
-    field in KeePassXC/KeeOtp format). Two-factor login itself is still
+    with a 2FA secret (KeePass fields "TimeOtp-Secret-...", an "otp"
+    field in KeePassXC/KeeOtp format or the KeeTrayTOTP fields
+    "TOTP Seed" and "TOTP Settings", including Steam Guard codes).
+    Two-factor login itself is still
     set up in KeePass or a TOTP plugin.
   - clickable tags: shows all entries with that tag
     (clicking a group removes the filter again)
@@ -101,8 +103,9 @@ All settings are in the menu Tools > Fluent Design:
   windows opened afterwards)
 - Modern toolbar icons
 - Version in the status bar (show or hide)
-- Language: Automatic, Deutsch or English (applies after restarting
-  KeePass; further languages appear here once they exist)
+- Language: Automatic, Deutsch, English or Simplified Chinese
+  (applies after restarting KeePass; further languages appear here
+  once they exist)
 - Copy error report (only in case of problems; shows the report first,
   paths, user and database names are shortened by default)
 - Turn off Fluent design (KeePass default; takes effect after restarting
@@ -124,6 +127,8 @@ Notes
   it, otherwise in English. Under Tools > Fluent Design > Language you
   can also set a language permanently. More languages are added when
   someone contributes a translation (offers welcome as a GitHub issue).
+- Thanks to brokenpoems for the Chinese translation and the support
+  for KeeTrayTOTP and Steam Guard.
 - The plugin does not change any data in the database, only the
   appearance.
 - How long KeePass keeps copied data in the clipboard is set in KeePass

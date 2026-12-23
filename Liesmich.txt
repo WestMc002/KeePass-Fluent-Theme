@@ -51,9 +51,11 @@ Funktionen
 - Detailansicht als Karten:
   - Anmeldedaten mit Kopieren-, Anzeigen- und Öffnen-Knöpfen
   - Anzeige des Einmalcodes (TOTP) mit Countdown und Kopieren-Knopf für
-    Einträge mit 2FA-Geheimnis (Felder "TimeOtp-Secret-..." von KeePass
-    oder ein Feld "otp" im Format von KeePassXC/KeeOtp). Eingerichtet wird
-    die Zwei-Faktor-Anmeldung weiterhin in KeePass bzw. einem TOTP-Plugin.
+    Einträge mit 2FA-Geheimnis (Felder "TimeOtp-Secret-..." von KeePass,
+    ein Feld "otp" im Format von KeePassXC/KeeOtp oder die Felder
+    "TOTP Seed" und "TOTP Settings" von KeeTrayTOTP, auch Steam-Guard-
+    Codes). Eingerichtet wird die Zwei-Faktor-Anmeldung weiterhin in
+    KeePass bzw. einem TOTP-Plugin.
   - Tags im Kopf anklickbar: zeigt alle Einträge mit diesem Tag
     (Klick auf eine Gruppe hebt den Filter wieder auf)
   - Passwortstärke als Balken
@@ -102,8 +104,9 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
   Fenster, die danach geöffnet werden)
 - Moderne Symbole in der Symbolleiste
 - Version in der Statusleiste (ein- oder ausblenden)
-- Sprache: Automatisch, Deutsch oder English (gilt nach einem Neustart
-  von KeePass; weitere Sprachen erscheinen hier, sobald es sie gibt)
+- Sprache: Automatisch, Deutsch, English oder vereinfachtes Chinesisch
+  (gilt nach einem Neustart von KeePass; weitere Sprachen erscheinen
+  hier, sobald es sie gibt)
 - Fehlerbericht kopieren (nur bei Problemen; zeigt den Bericht vorher an,
   Pfade, Benutzer- und Datenbanknamen sind standardmäßig gekürzt)
 - Fluent-Design ausschalten (KeePass-Standard; gilt nach einem Neustart
@@ -126,6 +129,8 @@ Hinweise
   Englisch. Unter Extras > Fluent-Design > Sprache lässt sich eine
   Sprache auch fest einstellen. Weitere Sprachen kommen dazu, wenn
   jemand eine Übersetzung beisteuert (Angebot gern als Issue auf GitHub).
+- Dank an brokenpoems für die chinesische Übersetzung und die
+  Unterstützung von KeeTrayTOTP und Steam Guard.
 - Das Plugin ändert keine Daten in der Datenbank, nur die Darstellung.
 - Wie lange KeePass die Zwischenablage nach dem Kopieren behält,
   stellt man in KeePass selbst ein: Extras > Optionen > Sicherheit.

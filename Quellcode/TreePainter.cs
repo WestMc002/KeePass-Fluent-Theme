@@ -6,6 +6,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FluentTheme
@@ -24,6 +25,33 @@ namespace FluentTheme
 
 		private const TextFormatFlags TfText = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
 			TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+
+		// Zum Messen: Breite samt den Rändern, die DrawText selbst lässt
+		private const TextFormatFlags TfMeasure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct SCROLLINFO
+		{
+			public uint cbSize;
+			public uint fMask;
+			public int nMin;
+			public int nMax;
+			public uint nPage;
+			public int nPos;
+			public int nTrackPos;
+		}
+
+		[DllImport("user32.dll")]
+		private static extern bool GetScrollInfo(IntPtr hwnd, int fnBar, ref SCROLLINFO lpsi);
+
+		[DllImport("user32.dll")]
+		private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+		private const int SB_HORZ = 0;
+		private const uint SIF_ALL = 0x17;
+		private const int GWL_STYLE = -16;
+		private const int WS_HSCROLL = 0x00100000;
+		private const int WS_VSCROLL = 0x00200000;
 
 		public TreePainter(TreeView tv)
 		{
@@ -64,6 +92,20 @@ namespace FluentTheme
 			m_tv.Invalidate();
 		}
 
+		/// <summary>Waagerechte Lage des Baums in Pixeln (0 = nicht geblättert). atEnd: ganz nach
+		/// rechts geblättert.</summary>
+		private int ScrollX(out bool atEnd)
+		{
+			atEnd = false;
+			if(!m_tv.IsHandleCreated || ((GetWindowLong(m_tv.Handle, GWL_STYLE) & WS_HSCROLL) == 0)) return 0;
+			SCROLLINFO si = new SCROLLINFO();
+			si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO));
+			si.fMask = SIF_ALL;
+			if(!GetScrollInfo(m_tv.Handle, SB_HORZ, ref si) || (si.nPos <= 0)) return 0;
+			atEnd = ((long)si.nPos + si.nPage > si.nMax);
+			return si.nPos;
+		}
+
 		private void OnDrawNode(object sender, DrawTreeNodeEventArgs e)
 		{
 			TreeNode node = e.Node;
@@ -93,7 +135,11 @@ namespace FluentTheme
 				// Pfeil nur bei Untergruppen; die Wurzel hat keinen (KeePass blendet die Wurzellinien aus)
 				bool chev = ((node.Nodes.Count > 0) && (m_tv.ShowRootLines || (node.Parent != null)));
 				float chevX = imgLeft - m_tv.Indent / 2f + D(2); // Mitte des Pfeils
-				int minLeft = row.Left + D(4);
+				// Der linke Rand wandert beim waagerechten Blättern mit hinaus, sonst läge der
+				// Akzentstreifen über dem Text (Issue #16)
+				bool atEnd;
+				int scrollX = ScrollX(out atEnd);
+				int minLeft = row.Left + D(4) - scrollX;
 				int selLeft;
 				if(chev) selLeft = Math.Max(minLeft, imgLeft - m_tv.Indent - D(2));
 				else
@@ -108,6 +154,38 @@ namespace FluentTheme
 						selLeft = minLeft;
 					}
 				}
+				Font f = (node.NodeFont ?? m_tv.Font);
+				int textRight = row.Right - D(10);
+				bool bold = selected;
+				if(selected)
+				{
+					// Fett nur, wenn der Name so ganz in die Breite passt: Windows rechnet den Platz mit
+					// der normalen Schrift, sonst wäre das Ende auch ganz rechts nicht zu lesen. Die Lage
+					// beim Blättern zählt nicht mit, sonst wechselte die Schrift unterwegs.
+					using(Font fb = new Font(f, f.Style | FontStyle.Bold))
+					{
+						int bw = TextRenderer.MeasureText(g, node.Text, fb, new Size(int.MaxValue, int.MaxValue), TfMeasure).Width;
+						bold = (tb.Left + scrollX + 1 + shift + bw <= textRight);
+					}
+				}
+				TextFormatFlags tf = TfText;
+				if(atEnd && !bold)
+				{
+					// Ganz rechts: Der Text steht etwas weiter rechts, als Windows annimmt (siehe shift).
+					// Die Zeile um das fehlende Stück nach links rücken, damit das Ende zu lesen ist.
+					int tw = TextRenderer.MeasureText(g, node.Text, f, new Size(int.MaxValue, int.MaxValue), TfMeasure).Width;
+					bool vbar = ((GetWindowLong(m_tv.Handle, GWL_STYLE) & WS_VSCROLL) != 0);
+					int over = tb.Left + 1 + shift + tw - (textRight - (vbar ? D(8) : 0)); // schmale Leiste liegt darüber
+					if((over > 0) && (over <= D(32)))
+					{
+						tb.X -= over;
+						imgLeft -= over;
+						chevX -= over;
+						selLeft -= over;
+						tf &= ~TextFormatFlags.EndEllipsis;
+					}
+				}
+
 				Rectangle inner = Rectangle.FromLTRB(selLeft, row.Top + 1, row.Right - D(4), row.Bottom - 1);
 				if(selected)
 				{
@@ -137,20 +215,19 @@ namespace FluentTheme
 					}
 				}
 
-				Font f = (node.NodeFont ?? m_tv.Font);
 				Color fc = m_p.Text;
 				if(!node.ForeColor.IsEmpty && (node.ForeColor != m_tv.ForeColor) && (node.ForeColor != SystemColors.WindowText))
 					fc = (m_p.Dark ? Palette.Blend(node.ForeColor, Color.White, 0.45) : node.ForeColor);
 				Rectangle tr = new Rectangle(tb.Left + 1 + shift, row.Top, Math.Max(0, inner.Right - D(6) - tb.Left - shift),
 					row.Height);
-				if(selected)
+				if(bold)
 				{
 					using(Font fb = new Font(f, f.Style | FontStyle.Bold))
 					{
-						TextRenderer.DrawText(g, node.Text, fb, tr, fc, TfText);
+						TextRenderer.DrawText(g, node.Text, fb, tr, fc, tf);
 					}
 				}
-				else TextRenderer.DrawText(g, node.Text, f, tr, fc, TfText);
+				else TextRenderer.DrawText(g, node.Text, f, tr, fc, tf);
 			}
 			catch(Exception ex)
 			{
@@ -181,11 +258,13 @@ namespace FluentTheme
 
 		/// <summary>Malt die leere Fläche unter der letzten Gruppe in Kartenfarbe aus. Solange die
 		/// Datenbank gesperrt ist, zeichnet Windows sie weiß, und nach dem Öffnen werden nur die
-		/// Zeilen mit Gruppen neu gezeichnet.</summary>
+		/// Zeilen mit Gruppen neu gezeichnet.
+		/// Sorgt außerdem dafür, dass nach waagerechtem Blättern der ganze Baum neu gezeichnet wird.</summary>
 		private sealed class EmptyBelow : NativeWindow
 		{
 			private const int WM_PAINT = 0x000F;
 			private readonly TreePainter m_owner;
+			private int m_lastX;
 
 			public EmptyBelow(TreePainter owner)
 			{
@@ -216,6 +295,23 @@ namespace FluentTheme
 
 			protected override void WndProc(ref Message m)
 			{
+				if(m.Msg == WM_PAINT)
+				{
+					// Beim waagerechten Blättern verschiebt Windows das vorhandene Bild und lässt nur den
+					// neuen Streifen zeichnen. Markierung und gekürzter Text richten sich aber nach der
+					// sichtbaren Breite – übrig blieben Stücke davon (Issue #16). Deshalb alles neu.
+					try
+					{
+						bool atEnd;
+						int x = m_owner.ScrollX(out atEnd);
+						if(x != m_lastX)
+						{
+							m_lastX = x;
+							m_owner.m_tv.Invalidate();
+						}
+					}
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+				}
 				base.WndProc(ref m);
 				if(m.Msg != WM_PAINT) return;
 				try { Paint(); }

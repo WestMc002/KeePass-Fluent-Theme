@@ -65,7 +65,8 @@ namespace FluentTheme
 			// L.<Code>.cs.
 			s_languages = new Language[] {
 				new Language("de", "Deutsch", null),
-				new Language("en", "English", En())
+				new Language("en", "English", En()),
+				new Language("zh-Hans", "简体中文", ZhHans())
 			};
 			s_en = s_languages[1];
 			s_cur = s_languages[0];
