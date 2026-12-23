@@ -25,6 +25,7 @@ Das Plugin spricht **Deutsch und Englisch**: automatisch wie KeePass oder fest e
 - **Windows-Akzentfarbe** oder eine eigene Akzentfarbe
 - **Moderne Oberfläche:** Menüs mit abgerundeten Ecken, farbige Fluent-Symbole in der Symbolleiste (Normal, Groß oder Sehr groß), Registerkarten, schmale Scrollleisten, modernes Suchfeld mit Lupe, Meldungen und Tooltips im selben Design
 - **Gruppenbaum und Eintragsliste** mit abgerundeter Auswahl, Akzentstreifen und Hover-Effekt; Zeilenhöhe einstellbar
+- **Doppelklick auf einen Wert in der Detailansicht** bearbeitet ihn direkt (Titel, Benutzername, Passwort, URL, Notizen, eigene Felder); Enter speichert, Esc bricht ab – die Eintragsliste von KeePass bleibt unverändert
 - **Ablauf-Hinweise:** rotes Badge „Abgelaufen“, oranges Badge „in x Tagen“ (Zeitspanne einstellbar); Durchstreichen abgelaufener Einträge abschaltbar
 - **Detailansicht als Karten**
   - Anmeldedaten mit Kopieren-, Anzeigen- und Öffnen-Knöpfen und Passwortstärke

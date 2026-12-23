@@ -25,6 +25,7 @@ The plugin speaks **German and English**: automatically like KeePass, or set per
 - **Windows accent color** or a custom accent color
 - **Modern interface:** menus with rounded corners, colored Fluent icons in the toolbar (Normal, Large or Extra large), tabs, slim scroll bars, modern search box with magnifier, messages and tooltips in the same design
 - **Group tree and entry list** with rounded selection, accent bar and hover effect; adjustable row height
+- **Double-clicking a value in the details view** edits it in place (title, user name, password, URL, notes, custom fields); Enter saves, Esc cancels – KeePass' entry list remains unchanged
 - **Expiry hints:** red badge “Expired”, orange badge “in x days” (time span adjustable); striking through expired entries can be turned off
 - **Entry details as cards**
   - credentials with copy, show and open buttons and password strength

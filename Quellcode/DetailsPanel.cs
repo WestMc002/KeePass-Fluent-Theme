@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.IO;
 using System.Windows.Forms;
 
 using KeePass.Plugins;
@@ -28,7 +29,9 @@ namespace FluentTheme
 			EyeOff,
 			Open,
 			Save,
-			Check
+			Check,
+			Plus,
+			Edit
 		}
 
 		private sealed class Btn
@@ -49,8 +52,10 @@ namespace FluentTheme
 		{
 			public Rectangle Rect;
 			public Action Click;
+			public Action DoubleClick;
 			public string Tip;
 			public bool IsCopy;
+			public bool IsReveal;   // Auge „Passwort anzeigen“ – auch während des Bearbeitens erlaubt
 		}
 
 		private const TextFormatFlags TfLine = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
@@ -67,6 +72,7 @@ namespace FluentTheme
 		private readonly ListView m_lv;
 		private readonly EntryListPainter m_painter;
 		private readonly List<Hit> m_hits = new List<Hit>();
+		private readonly Dictionary<string, Rectangle> m_valueRects = new Dictionary<string, Rectangle>(StringComparer.Ordinal);
 		private readonly ToolTip m_tip = new ModernToolTip();
 
 		private Palette m_p;
@@ -101,6 +107,7 @@ namespace FluentTheme
 		private bool m_notesExpanded;
 		private NotesBox m_notesBox;      // Notizen als markierbarer Text (einzelne Teile kopieren)
 		private bool m_notesPlaced;       // beim Zeichnen gesetzt; sonst wird das Feld ausgeblendet
+		private Rectangle m_notesEmptyRect = Rectangle.Empty; // Fläche von „Keine Notizen“ (Inhaltskoordinaten)
 		private Rectangle m_notesHole = Rectangle.Empty;   // Aussparung für „Kopiert“ (siehe SetNotesHole)
 		private Rectangle m_notesHoleBounds = Rectangle.Empty;
 		// Markierbare Werte (Benutzername, weitere Felder): je Zeile ein Textfeld, beim Zeichnen gesetzt
@@ -110,6 +117,24 @@ namespace FluentTheme
 		private bool m_totpBad; // Einmalcode-Feld vorhanden, aber kein Code berechenbar
 		private CopyResult m_copyRes = CopyResult.Ok; // Ergebnis des letzten Kopierens (für die Rückmeldung „Kopiert“)
 		private long m_totpTick = -1;
+
+		// Direktes Bearbeiten in der Detailansicht (Doppelklick auf einen Wert)
+		private NotesBox m_editBox;      // gerade bearbeitete Notizen (mehrzeilig)
+		private NotesBox m_editHiddenBox; // beim Bearbeiten ausgeblendetes Wertfeld
+		private ValueBox m_valueEdit;    // Editor für direkt gezeichnete Werte (Passwort, URL, geschützte Felder)
+		private string m_editField;
+		private string m_editOriginal;
+		private PwEntry m_editEntry;
+		private bool m_editOn;
+		private bool m_editTouched;      // wurde im Feld etwas eingegeben/gelöscht?
+		private Rectangle m_editContent; // Wertfläche in Inhaltskoordinaten (ohne Bildlauf)
+		private bool m_editProtected;    // bearbeiteter Wert ist geschützt
+		private Font m_editFont;         // Schrift des Werts (für die Maske)
+		private bool m_revealDown;       // Auge-Klick im WndProc bereits verarbeitet (eigener Klickpfad)
+		private bool m_maskChanging;     // Maske wird umgeschaltet (TextBox baut Handle neu)
+		private int m_revealTick = int.MinValue; // Schutz vor doppeltem Umschalten pro Klick
+		private readonly Timer m_clickTimer = new Timer(); // hält den Einzelklick zurück, wenn ein Doppelklick möglich ist
+		private Hit m_pendingClick;
 
 		/// <summary>Klick auf einen Tag-Chip im Kopf der Detailansicht.</summary>
 		public event EventHandler<TagEventArgs> TagClicked;
@@ -196,6 +221,12 @@ namespace FluentTheme
 
 			m_timer.Interval = 250;
 			m_timer.Tick += OnTimerTick;
+
+			m_clickTimer.Interval = Math.Max(200, SystemInformation.DoubleClickTime);
+			m_clickTimer.Tick += OnClickTimerTick;
+			this.Resize += delegate { CancelEdit(); };
+			// Beim Scrollen (Mausrad, Fokus) bleibt der Editor auf der Wertzeile
+			this.Scroll += delegate { RelayoutValueEditor(); };
 		}
 
 		private void UpdateTimer()
@@ -218,6 +249,7 @@ namespace FluentTheme
 				{
 					m_reveal = false;
 					m_revealUntil = DateTime.MaxValue;
+					UpdateEditorMask();
 					Invalidate();
 				}
 				if(m_totp != null)
@@ -245,6 +277,7 @@ namespace FluentTheme
 			{
 				DisposeFonts();
 				m_timer.Dispose();
+				m_clickTimer.Dispose();
 				m_tip.Dispose();
 			}
 			base.Dispose(disposing);
@@ -348,11 +381,482 @@ namespace FluentTheme
 
 		private void ToggleReveal()
 		{
+			// Ein Klick darf nur einmal umschalten (Mauspfad und WndProc dürfen sich nicht
+			// gegenseitig aufheben).
+			int now = Environment.TickCount;
+			if(unchecked((uint)(now - m_revealTick)) < 220u) return;
+			m_revealTick = now;
 			m_reveal = !m_reveal;
 			m_revealUntil = ((m_reveal && (m_revealSeconds > 0)) ? DateTime.Now.AddSeconds(m_revealSeconds) :
 				DateTime.MaxValue);
 			UpdateTimer();
+			UpdateEditorMask();
 			Invalidate();
+		}
+
+		/// <summary>Maske/Farbe des laufenden Editors an den Knopf „Passwort anzeigen“ anpassen.</summary>
+		private void UpdateEditorMask()
+		{
+			if((m_valueEdit == null) || !m_editOn || (m_editFont == null)) return;
+			bool wasFocused = m_valueEdit.Focused;
+			int selStart = m_valueEdit.SelectionStart;
+			int selLen = m_valueEdit.SelectionLength;
+			m_maskChanging = true;
+			try
+			{
+				m_valueEdit.Font = ((m_editProtected && m_reveal) ? m_fMono : m_editFont);
+				// Das Umschalten baut intern das Handle neu (ES_PASSWORD) und kostet den Fokus.
+				// Der dadurch ausgelöste LostFocus darf nicht als „Bearbeiten beendet“ gelten.
+				m_valueEdit.UseSystemPasswordChar = (m_editProtected && !m_reveal);
+			}
+			finally { m_maskChanging = false; }
+			if(wasFocused && m_editOn)
+			{
+				m_valueEdit.Focus();
+				m_valueEdit.Select(selStart, selLen);
+			}
+			if(m_valueEdit.Visible) RelayoutValueEditor();
+		}
+
+		/// <summary>Beginnt die Bearbeitung eines direkt gezeichneten Werts (Passwort, URL, …).</summary>
+		private void BeginValueEdit(string field, Rectangle r)
+		{
+			CommitEdit();
+			// r ist in der Zeichenansicht (mit damaligem Bildlauf) – für die dauerhafte
+			// Position aber in Inhaltskoordinaten umrechnen (ohne Bildlauf).
+			Rectangle content;
+			if(string.IsNullOrEmpty(field) || !m_valueRects.TryGetValue(field, out content))
+				content = ToContent(r);
+			OpenValueEditor(field, content, m_fBase, m_p.Card);
+		}
+
+		/// <summary>Feldtextfeld (Titel, Benutzername, eigenes Feld) ausblenden und den Editor
+		/// darüberlegen – so bleiben keine Zeichenreste des alten Werts stehen.</summary>
+		private void BeginBoxEdit(NotesBox b)
+		{
+			if((b == null) || string.IsNullOrEmpty(b.Field)) return;
+			CommitEdit();
+			// Gemerkte Wertzelle (Inhaltskoordinaten) bevorzugen: b.Bounds kann nach einem
+			// Bildlauf veraltet sein, weil ausgeblendete Felder nicht mitscrollen.
+			Rectangle content;
+			if(!m_valueRects.TryGetValue(b.Field, out content))
+				content = ToContent(b.Bounds);
+			Font f = b.Font;
+			Color back = b.BackColor;
+			m_editHiddenBox = b;
+			b.Visible = false;
+			if(!OpenValueEditor(b.Field, content, f, back))
+			{
+				b.Visible = true;
+				m_editHiddenBox = null;
+			}
+		}
+
+		/// <summary>Zeichenkoordinaten (mit Bildlauf) → Inhaltskoordinaten (ohne Bildlauf).</summary>
+		private Rectangle ToContent(Rectangle r)
+		{
+			Point sp = this.AutoScrollPosition;
+			r.Offset(-sp.X, -sp.Y);
+			return r;
+		}
+
+		/// <summary>Inhaltskoordinaten (ohne Bildlauf) → aktuelle Zeichenkoordinaten.</summary>
+		private Rectangle ToClient(Rectangle content)
+		{
+			Point sp = this.AutoScrollPosition;
+			content.Offset(sp.X, sp.Y);
+			return content;
+		}
+
+		/// <summary>Position und Höhe des Editors für die gemerkte Wertfläche.</summary>
+		private Rectangle EditorBounds()
+		{
+			Rectangle rc = ToClient(m_editContent);
+			// TextBoxen erzwingen ihre PreferredHeight; mit dieser Höhe exakt mittig setzen,
+			// sonst rutscht der Editor bei hohen Zeilen (Passwort/URL) nach oben.
+			int h = m_valueEdit.PreferredHeight;
+			return new Rectangle(rc.Left - D(2), rc.Top + (rc.Height - h) / 2,
+				Math.Max(D(80), rc.Width + D(4)), h);
+		}
+
+		/// <summary>Editor nach einem Bildlauf bzw. nach dem Fokus erneut ausrichten.</summary>
+		private void RelayoutValueEditor()
+		{
+			try
+			{
+				if(!m_editOn || (m_valueEdit == null) || !m_valueEdit.Visible) return;
+				Rectangle rb = EditorBounds();
+				if(m_valueEdit.Bounds == rb) return;
+				Rectangle old = m_valueEdit.Bounds;
+				m_valueEdit.Bounds = rb;
+				Invalidate(Rectangle.Union(Rectangle.Inflate(old, D(2), D(2)),
+					Rectangle.Inflate(rb, D(2), D(2))));
+				Update();
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		private bool OpenValueEditor(string field, Rectangle content, Font font, Color back)
+		{
+			try
+			{
+				if((m_entry == null) || string.IsNullOrEmpty(field)) return false;
+				if(m_valueEdit == null)
+				{
+					m_valueEdit = new ValueBox();
+					m_valueEdit.BorderStyle = BorderStyle.FixedSingle;
+					m_valueEdit.Visible = false;
+					m_valueEdit.EditCancel = CancelEdit;
+					m_valueEdit.EditCommit = CommitEdit;
+					m_valueEdit.KeyDown += OnValueEditKeyDown;
+					m_valueEdit.LostFocus += OnValueEditLostFocus;
+					m_valueEdit.TextChanged += OnEditTextChanged;
+					this.Controls.Add(m_valueEdit);
+				}
+				ProtectedString ps = m_entry.Strings.Get(field);
+				bool prot = ((ps != null) && ps.IsProtected);
+				m_editOn = true;
+				m_editField = field;
+				m_editOriginal = m_entry.Strings.ReadSafe(field);
+				m_editEntry = m_entry;
+				m_editContent = content;
+				// Geschützte Werte bleiben beim Bearbeiten maskiert – nur der Knopf
+				// „Passwort anzeigen“ (m_reveal) zeigt den Klartext.
+				m_editProtected = prot;
+				m_editFont = font;
+				m_valueEdit.Font = ((prot && m_reveal) ? m_fMono : font);
+				m_valueEdit.UseSystemPasswordChar = (prot && !m_reveal);
+				m_valueEdit.BackColor = back;
+				m_valueEdit.ForeColor = m_p.Text;
+				m_valueEdit.Text = m_editOriginal;
+				m_editTouched = false;
+				Rectangle rb = EditorBounds();
+				m_valueEdit.Bounds = rb;
+				// Bereich großzügig neu zeichnen und sofort ausführen, damit keine alten
+				// Zeichenreste unter/neben dem Editor stehen bleiben
+				Rectangle cover = Rectangle.Inflate(rb, D(2), D(2));
+				Invalidate(cover);
+				Update();
+				m_valueEdit.Visible = true;
+				m_valueEdit.BringToFront();
+				m_valueEdit.SelectAllOnNextFocus = true;
+				// Erst Fokus, dann alles markieren: Focus setzt die Auswahl sonst auf den Anfang
+				// zurück, und neu getippte Zeichen würden neben dem alten Wert stehen bleiben.
+				m_valueEdit.Focus();
+				m_valueEdit.SelectAll();
+				// Fokussieren kann die Ansicht scrollen (AutoScroll). Erst danach steht die
+				// endgültige Position fest – dann den Editor exakt auf die Wertzeile setzen.
+				if(this.IsHandleCreated)
+				{
+					this.BeginInvoke(new MethodInvoker(delegate
+					{
+						if(this.IsDisposed) return;
+						RelayoutValueEditor();
+					}));
+				}
+				return true;
+			}
+			catch(Exception ex)
+			{
+				FluentThemeExt.Report(ex);
+				m_editOn = false;
+				m_editField = null;
+				m_editOriginal = null;
+				m_editEntry = null;
+				if(m_valueEdit != null) m_valueEdit.Visible = false;
+				return false;
+			}
+		}
+
+		/// <summary>Notizen bearbeiten: mehrzeilig, Enter macht eine neue Zeile, Strg+Enter speichert.</summary>
+		private void BeginNotesEdit()
+		{
+			try
+			{
+				CommitEdit();
+				if(m_entry == null) return;
+				// Noch keine Notizen: ein leeres Feld an der Stelle der Anzeige öffnen
+				if((m_notesBox == null) || !m_notesBox.Visible)
+				{
+					if(m_notesEmptyRect.IsEmpty) return;
+					EnsureNotesBox();
+					Rectangle rc = ToClient(m_notesEmptyRect);
+					rc.Height = Math.Max(rc.Height, m_fBase.Height * 3 + D(8));
+					m_notesBox.Text = string.Empty;
+					m_notesBox.Bounds = rc;
+					m_notesBox.Visible = true;
+				}
+				m_editOn = true;
+				m_editBox = m_notesBox;
+				m_editField = PwDefs.NotesField;
+				m_editOriginal = m_notesBox.Text;
+				m_editEntry = m_entry;
+				m_notesBox.ReadOnly = false;
+				m_notesBox.BorderStyle = BorderStyle.FixedSingle;
+				m_notesBox.KeyDown += OnNotesEditKeyDown;
+				m_notesBox.LostFocus += OnBoxEditLostFocus;
+				m_editTouched = false;
+				m_notesBox.Select(m_notesBox.TextLength, 0);
+				m_notesBox.Focus();
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		private void OnNotesEditKeyDown(object sender, KeyEventArgs e)
+		{
+			if(e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; CancelEdit(); }
+			else if((e.KeyCode == Keys.Enter) && ((Control.ModifierKeys & Keys.Control) == Keys.Control))
+			{
+				e.Handled = e.SuppressKeyPress = true;
+				CommitEdit();
+			}
+		}
+
+		private void OnValueEditKeyDown(object sender, KeyEventArgs e)
+		{
+			if((e.KeyCode == Keys.Delete) || (e.KeyCode == Keys.Back)) m_editTouched = true;
+			if(e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; CancelEdit(); }
+			else if(e.KeyCode == Keys.Enter) { e.Handled = e.SuppressKeyPress = true; CommitEdit(); }
+		}
+
+		private void OnBoxEditLostFocus(object sender, EventArgs e) { CommitEdit(); }
+		private void OnValueEditLostFocus(object sender, EventArgs e)
+		{
+			if(m_maskChanging) return; // Handle-Neuaufbau beim Maskenwechsel, kein Abbruch
+			CommitEdit();
+		}
+
+		private void OnEditTextChanged(object sender, EventArgs e)
+		{
+			if(!m_editOn) return;
+			if(object.ReferenceEquals(sender, m_editBox) || object.ReferenceEquals(sender, m_valueEdit))
+				m_editTouched = true;
+		}
+
+		/// <summary>Übernimmt die Eingabe (Enter oder Fokusverlust) und schreibt sie in den Eintrag.</summary>
+		private void CommitEdit()
+		{
+			if(!m_editOn) return;
+			m_editOn = false;
+
+			NotesBox box = m_editBox;
+			TextBox val = (((box == null) && (m_valueEdit != null) && m_valueEdit.Visible) ? m_valueEdit : null);
+			string text = ((box != null) ? box.Text : ((val != null) ? val.Text : null));
+			string field = m_editField;
+			PwEntry src = m_editEntry;
+			bool touched = m_editTouched;
+
+			if(box != null)
+			{
+				box.KeyDown -= OnNotesEditKeyDown;
+				box.LostFocus -= OnBoxEditLostFocus;
+				box.ReadOnly = true;
+				box.BorderStyle = BorderStyle.None;
+				if(!box.Multiline) box.Height = box.PreferredHeight;
+			}
+			if(val != null) val.Visible = false;
+			if(m_editHiddenBox != null) { m_editHiddenBox.Visible = true; m_editHiddenBox = null; }
+
+			m_editBox = null;
+			m_editField = null;
+			m_editOriginal = null;
+			m_editEntry = null;
+			m_editTouched = false;
+			Invalidate();
+
+			// Leer geöffnet und nichts eingegeben: alten Wert behalten
+			if(!touched && string.IsNullOrEmpty(text)) return;
+			if((text == null) || string.IsNullOrEmpty(field) || (src == null)) return;
+			try
+			{
+				PwDatabase pd = m_host.Database;
+				if((pd == null) || !pd.IsOpen) return;
+				PwEntry pe = pd.RootGroup.FindEntry(src.Uuid, true);
+				if(pe == null) return;
+				if(string.Equals(pe.Strings.ReadSafe(field), text, StringComparison.Ordinal)) return;
+
+				pe.CreateBackup(pd);
+				pe.Touch(true, false);
+				SetFieldValue(pd, pe, field, text);
+				pd.Modified = true;
+
+				m_host.MainWindow.RefreshEntriesList();
+				m_host.MainWindow.UpdateUI(false, null, false, null, false, null, true);
+				RefreshIfChanged(true);
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		/// <summary>Verwirft die Eingabe (Esc).</summary>
+		private void CancelEdit()
+		{
+			if(!m_editOn) return;
+			m_editOn = false;
+			if(m_editBox != null)
+			{
+				m_editBox.KeyDown -= OnNotesEditKeyDown;
+				m_editBox.LostFocus -= OnBoxEditLostFocus;
+				m_editBox.ReadOnly = true;
+				m_editBox.BorderStyle = BorderStyle.None;
+				if(!m_editBox.Multiline) m_editBox.Height = m_editBox.PreferredHeight;
+				if(m_editOriginal != null) m_editBox.Text = m_editOriginal;
+			}
+			if(m_valueEdit != null) m_valueEdit.Visible = false;
+			if(m_editHiddenBox != null) { m_editHiddenBox.Visible = true; m_editHiddenBox = null; }
+			m_editBox = null;
+			m_editField = null;
+			m_editOriginal = null;
+			m_editEntry = null;
+			m_editTouched = false;
+			Invalidate();
+		}
+
+		/// <summary>Feld schreiben, Schutzstatus wie in KeePass (Standardfelder) bzw. wie bisher (eigene Felder).</summary>
+		private static void SetFieldValue(PwDatabase pd, PwEntry pe, string field, string text)
+		{
+			bool prot;
+			if(string.Equals(field, PwDefs.TitleField, StringComparison.Ordinal)) prot = pd.MemoryProtection.ProtectTitle;
+			else if(string.Equals(field, PwDefs.UserNameField, StringComparison.Ordinal)) prot = pd.MemoryProtection.ProtectUserName;
+			else if(string.Equals(field, PwDefs.PasswordField, StringComparison.Ordinal)) prot = pd.MemoryProtection.ProtectPassword;
+			else if(string.Equals(field, PwDefs.UrlField, StringComparison.Ordinal)) prot = pd.MemoryProtection.ProtectUrl;
+			else if(string.Equals(field, PwDefs.NotesField, StringComparison.Ordinal)) prot = pd.MemoryProtection.ProtectNotes;
+			else
+			{
+				ProtectedString old = pe.Strings.Get(field);
+				prot = ((old != null) && old.IsProtected);
+			}
+			pe.Strings.Set(field, new ProtectedString(prot, text));
+		}
+
+		/// <summary>Eigenes Feld über den „+“-Knopf in der Karte „Weitere Felder“ anlegen.</summary>
+		private void AddField()
+		{
+			if(m_entry == null) return;
+			CommitEdit();
+			try
+			{
+				PwDatabase pd = m_host.Database;
+				if((pd == null) || !pd.IsOpen) return;
+				PwEntry pe = pd.RootGroup.FindEntry(m_entry.Uuid, true);
+				if(pe == null) return;
+				using(AddFieldForm dlg = new AddFieldForm(m_p,
+					delegate(string name) { return CheckNewFieldName(pe, name); }))
+				{
+					Form owner = this.FindForm();
+					DialogResult r = ((owner != null) ? dlg.ShowDialog(owner) : dlg.ShowDialog());
+					if(r != DialogResult.OK) return;
+
+					string name = dlg.FieldName;
+					string value = dlg.FieldValue;
+					pe.CreateBackup(pd);
+					pe.Touch(true, false);
+					pe.Strings.Set(name, new ProtectedString(dlg.ProtectField, value));
+					pd.Modified = true;
+
+					m_host.MainWindow.RefreshEntriesList();
+					m_host.MainWindow.UpdateUI(false, null, false, null, false, null, true);
+					RefreshIfChanged(true);
+				}
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		/// <summary>Dateien als Anhänge an den Eintrag hängen (wie im Bearbeitungsdialog von KeePass).</summary>
+		private void AddAttachments()
+		{
+			if(m_entry == null) return;
+			CommitEdit();
+			try
+			{
+				PwDatabase pd = m_host.Database;
+				if((pd == null) || !pd.IsOpen) return;
+				PwEntry pe = pd.RootGroup.FindEntry(m_entry.Uuid, true);
+				if(pe == null) return;
+
+				string[] files;
+				using(OpenFileDialog dlg = new OpenFileDialog())
+				{
+					dlg.Title = L.T("Anhang hinzufügen");
+					dlg.Filter = L.T("Alle Dateien (*.*)|*.*");
+					dlg.Multiselect = true;
+					Form owner = this.FindForm();
+					DialogResult r = ((owner != null) ? dlg.ShowDialog(owner) : dlg.ShowDialog());
+					if(r != DialogResult.OK) return;
+					files = dlg.FileNames;
+				}
+
+				// Erst alles einlesen: Schlägt eine Datei fehl, bleibt der Eintrag unverändert
+				List<string> names = new List<string>();
+				List<byte[]> datas = new List<byte[]>();
+				foreach(string file in files)
+				{
+					names.Add(Path.GetFileName(file));
+					datas.Add(File.ReadAllBytes(file));
+				}
+				if(datas.Count == 0) return;
+
+				pe.CreateBackup(pd);
+				pe.Touch(true, false);
+				for(int i = 0; i < datas.Count; ++i)
+				{
+					string name = UniqueAttachmentName(pe, names[i]);
+					pe.Binaries.Set(name, new ProtectedBinary(false, datas[i]));
+				}
+				pd.Modified = true;
+
+				m_host.MainWindow.RefreshEntriesList();
+				m_host.MainWindow.UpdateUI(false, null, false, null, false, null, true);
+				RefreshIfChanged(true);
+			}
+			catch(Exception ex)
+			{
+				FluentThemeExt.Report(ex);
+				MessageBox.Show(this.FindForm(), L.T("Der Anhang konnte nicht hinzugefügt werden. Bitte prüfen, ob die Datei lesbar ist."),
+					"Fluent Theme", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			}
+		}
+
+		/// <summary>Freien Anhangsnamen finden (vorhandene Namen bleiben unverändert).</summary>
+		private static string UniqueAttachmentName(PwEntry pe, string name)
+		{
+			if(string.IsNullOrEmpty(name)) name = "Anhang";
+			string candidate = name;
+			int n = 1;
+			while(HasBinary(pe, candidate))
+			{
+				++n;
+				candidate = Path.GetFileNameWithoutExtension(name) + " (" + n.ToString(CultureInfo.InvariantCulture) + ")" +
+					Path.GetExtension(name);
+			}
+			return candidate;
+		}
+
+		private static bool HasBinary(PwEntry pe, string name)
+		{
+			foreach(KeyValuePair<string, ProtectedBinary> kvp in pe.Binaries)
+			{
+				if(string.Equals(kvp.Key, name, StringComparison.OrdinalIgnoreCase)) return true;
+			}
+			return false;
+		}
+
+		/// <summary>Prüft einen neuen Feldnamen; Rückgabe null = in Ordnung, sonst Meldung.</summary>
+		private static string CheckNewFieldName(PwEntry pe, string name)
+		{
+			if(string.IsNullOrEmpty(name)) return L.T("Ein Feldname wird benötigt.");
+			if(PwDefs.IsStandardField(name) ||
+				name.Equals(PwDefs.TitleField, StringComparison.OrdinalIgnoreCase) ||
+				name.Equals(PwDefs.UserNameField, StringComparison.OrdinalIgnoreCase) ||
+				name.Equals(PwDefs.PasswordField, StringComparison.OrdinalIgnoreCase) ||
+				name.Equals(PwDefs.UrlField, StringComparison.OrdinalIgnoreCase) ||
+				name.Equals(PwDefs.NotesField, StringComparison.OrdinalIgnoreCase))
+				return L.T("Standardfelder können nicht als eigenes Feld angelegt werden.");
+			foreach(KeyValuePair<string, ProtectedString> kvp in pe.Strings)
+			{
+				if(string.Equals(kvp.Key, name, StringComparison.OrdinalIgnoreCase))
+					return L.T("Dieser Feldname ist bereits vorhanden.");
+			}
+			return null;
 		}
 
 		private void OnTagClick(string tag)
@@ -381,13 +885,9 @@ namespace FluentTheme
 		{
 			try
 			{
-				if(m_notesBox == null)
-				{
-					m_notesBox = new NotesBox(true);
-					m_notesBox.CopyHandler = CopySelection;
-					StyleNotesBox();
-					this.Controls.Add(m_notesBox);
-				}
+				EnsureNotesBox();
+				// Gerade bearbeitete Notizen nicht überschreiben
+				if(object.ReferenceEquals(m_notesBox, m_editBox)) { m_notesPlaced = true; return true; }
 				// Zeilenumbrüche wie im Eingabefeld (CRLF), sonst zeigt das Feld sie nicht an
 				string t = notes.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
 				if(m_notesBox.Text != t)
@@ -411,6 +911,20 @@ namespace FluentTheme
 				FluentThemeExt.Report(ex);
 				return false;
 			}
+		}
+
+		/// <summary>Mehrzeiliges, markierbares Textfeld für die Notizen einmalig anlegen.</summary>
+		private void EnsureNotesBox()
+		{
+			if(m_notesBox != null) return;
+			m_notesBox = new NotesBox(true);
+			m_notesBox.CopyHandler = CopySelection;
+			m_notesBox.EditRequest = delegate { BeginNotesEdit(); };
+			m_notesBox.TextChanged += OnEditTextChanged;
+			m_notesBox.EditCancel = CancelEdit;
+			m_notesBox.EditCommit = CommitEdit;
+			StyleNotesBox();
+			this.Controls.Add(m_notesBox);
 		}
 
 		/// <summary>Spart im Notizenfeld die Fläche der Rückmeldung „Kopiert“ aus (Rectangle.Empty = nichts).</summary>
@@ -440,10 +954,20 @@ namespace FluentTheme
 		/// möglich, dann wird der Wert wie bisher gezeichnet.</summary>
 		private bool PlaceFieldBox(Graphics g, Rectangle rv, string text, Font font, Color color, string tip)
 		{
-			return PlaceFieldBox(g, rv, text, font, color, tip, m_p.Card);
+			return PlaceFieldBox(g, rv, text, font, color, tip, m_p.Card, null);
+		}
+
+		private bool PlaceFieldBox(Graphics g, Rectangle rv, string text, Font font, Color color, string tip, string field)
+		{
+			return PlaceFieldBox(g, rv, text, font, color, tip, m_p.Card, field);
 		}
 
 		private bool PlaceFieldBox(Graphics g, Rectangle rv, string text, Font font, Color color, string tip, Color back)
+		{
+			return PlaceFieldBox(g, rv, text, font, color, tip, back, null);
+		}
+
+		private bool PlaceFieldBox(Graphics g, Rectangle rv, string text, Font font, Color color, string tip, Color back, string field)
 		{
 			try
 			{
@@ -462,8 +986,19 @@ namespace FluentTheme
 				{
 					b = new NotesBox(false);
 					b.CopyHandler = CopySelection;
+					b.EditRequest = delegate { BeginBoxEdit(b); };
+					b.TextChanged += OnEditTextChanged;
+					b.EditCancel = CancelEdit;
+					b.EditCommit = CommitEdit;
 					m_fieldBoxes.Add(b);
 					this.Controls.Add(b);
+				}
+				b.Field = field;
+				// Gerade bearbeitetes Feld nicht überschreiben (Text und Sichtbarkeit bleiben, wie sie sind)
+				if(object.ReferenceEquals(b, m_editBox) || object.ReferenceEquals(b, m_editHiddenBox))
+				{
+					++m_fieldUsed;
+					return true;
 				}
 				if(!object.ReferenceEquals(b.Font, font)) { b.Font = font; b.SetNoMargins(); }
 				if(b.BackColor != back) b.BackColor = back;
@@ -508,9 +1043,21 @@ namespace FluentTheme
 			private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
 			private const int WM_COPY = 0x0301;
+			private const int WM_LBUTTONDBLCLK = 0x0203;
 
 			/// <summary>Übernimmt das Kopieren der Markierung (über KeePass, mit Löschfrist).</summary>
 			public Func<string, bool> CopyHandler;
+
+			/// <summary>Doppelklick auf den Wert: Bearbeitung beginnen (null = nicht bearbeitbar).
+			/// Das TextBox-Steuerelement löst kein DoubleClick-Ereignis aus, daher hier direkt.</summary>
+			public Action EditRequest;
+
+			/// <summary>Feldname, zu dem der Wert gehört (null = nicht bearbeitbar).</summary>
+			public string Field;
+
+			/// <summary>Während des Bearbeitens: Abbrechen (Esc) und Übernehmen (Enter/Strg+Enter).</summary>
+			public Action EditCancel;
+			public Action EditCommit;
 
 			/// <summary>Markierten Text kopieren – nie direkt über Windows, sondern über KeePass, damit
 			/// die Zwischenablage wie bei den Kopieren-Knöpfen nach der Frist geleert wird.</summary>
@@ -528,6 +1075,14 @@ namespace FluentTheme
 				{
 					CopySelected();
 					return;
+				}
+				// Doppelklick beginnt die Bearbeitung. Das Ereignis DoubleClick wird vom
+				// TextBox-Steuerelement nicht ausgelöst (es verarbeitet den Doppelklick selbst
+				// als Wortauswahl), deshalb hier abfangen und nicht weiterreichen.
+				if(m.Msg == WM_LBUTTONDBLCLK)
+				{
+					Action h = this.EditRequest;
+					if(h != null) { h(); return; }
 				}
 				base.WndProc(ref m);
 			}
@@ -559,6 +1114,32 @@ namespace FluentTheme
 
 			protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
 			{
+				// Esc nie an die Hauptform weitergeben: die blendet das KeePass-Fenster sonst
+				// aus, wenn nur ein (schreibgeschütztes) Wertfeld den Fokus hat.
+				if(keyData == Keys.Escape)
+				{
+					if(!this.ReadOnly)
+					{
+						Action c = this.EditCancel;
+						if(c != null) c();
+					}
+					return true;
+				}
+				// Während des Bearbeitens: Enter hier abfangen. Sonst greift die Hauptform von
+				// KeePass und das KeyDown-Ereignis des Felds kommt nie an.
+				if(!this.ReadOnly)
+				{
+					if(keyData == (Keys.Control | Keys.Enter))
+					{
+						Action c = this.EditCommit;
+						if(c != null) { c(); return true; }
+					}
+					if((keyData == Keys.Enter) && !this.Multiline)
+					{
+						Action c = this.EditCommit;
+						if(c != null) { c(); return true; }
+					}
+				}
 				// Strg+C/Strg+A hier selbst behandeln – sonst greifen die Tastenkürzel von KeePass
 				// (z. B. Passwort kopieren) und nicht die Markierung
 				if((keyData == (Keys.Control | Keys.C)) || (keyData == (Keys.Control | Keys.Insert)))
@@ -572,6 +1153,169 @@ namespace FluentTheme
 					return true;
 				}
 				return base.ProcessCmdKey(ref msg, keyData);
+			}
+		}
+
+		/// <summary>Eingabefeld für Passwort/URL: Esc/Enter abfangen, bevor die KeePass-Hauptform
+		/// sie verarbeitet (sonst kommt KeyDown nie an).</summary>
+		private sealed class ValueBox : TextBox
+		{
+			public Action EditCancel;
+			public Action EditCommit;
+			public bool SelectAllOnNextFocus;
+
+			protected override void OnGotFocus(EventArgs e)
+			{
+				base.OnGotFocus(e);
+				// Beim Öffnen des Editors den alten Wert vollständig markieren. Das passiert erst
+				// hier, weil Windows die Auswahl beim Fokussieren sonst auf den Anfang setzt.
+				if(this.SelectAllOnNextFocus)
+				{
+					this.SelectAllOnNextFocus = false;
+					this.SelectAll();
+				}
+			}
+
+			protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+			{
+				if(keyData == Keys.Escape)
+				{
+					Action c = this.EditCancel;
+					if(c != null) { c(); return true; }
+				}
+				if(keyData == Keys.Enter)
+				{
+					Action c = this.EditCommit;
+					if(c != null) { c(); return true; }
+				}
+				return base.ProcessCmdKey(ref msg, keyData);
+			}
+		}
+
+		/// <summary>Kleines Fenster zum Anlegen eines eigenen Felds (Name und Wert).</summary>
+		private sealed class AddFieldForm : Form
+		{
+			private readonly Func<string, string> m_validate;
+			private readonly TextBox m_name;
+			private readonly TextBox m_value;
+			private readonly CheckBox m_prot;
+			private readonly Label m_err;
+			private readonly float k;
+
+			public string FieldName { get { return m_name.Text.Trim(); } }
+			public string FieldValue { get { return m_value.Text; } }
+			public bool ProtectField { get { return m_prot.Checked; } }
+
+			public AddFieldForm(Palette p, Func<string, string> validate)
+			{
+				m_validate = validate;
+				this.Text = L.T("Feld hinzufügen");
+				this.Name = "FluentThemeAddField";
+				this.FormBorderStyle = FormBorderStyle.FixedDialog;
+				this.StartPosition = FormStartPosition.CenterParent;
+				this.ShowInTaskbar = false;
+				this.MaximizeBox = false;
+				this.MinimizeBox = false;
+				this.AutoScaleMode = AutoScaleMode.None;
+				this.BackColor = p.Bg;
+				this.ForeColor = p.Text;
+				this.Font = new Font("Segoe UI", 9.5f);
+				try
+				{
+					Icon ico = AppIcon.GetIcon(AppIcon.SmallSize);
+					if(ico != null) this.Icon = ico;
+				}
+				catch(Exception) { }
+				using(Graphics g = CreateGraphics()) { k = g.DpiX / 96f; }
+
+				int pad = S(20);
+				int width = S(460);
+				int lw = S(86);
+				int tx = pad + lw;
+				int tw = width - tx - pad;
+
+				Label ln = MakeLabel(L.T("Name"), p.Sub);
+				ln.Bounds = new Rectangle(pad, pad + S(3), lw - S(8), S(22));
+				this.Controls.Add(ln);
+				m_name = MakeBox(p, tx, pad, tw);
+				this.Controls.Add(m_name);
+
+				Label lv = MakeLabel(L.T("Wert"), p.Sub);
+				lv.Bounds = new Rectangle(pad, pad + S(39), lw - S(8), S(22));
+				this.Controls.Add(lv);
+				m_value = MakeBox(p, tx, pad + S(36), tw);
+				this.Controls.Add(m_value);
+
+				m_prot = new CheckBox();
+				m_prot.Text = L.T("Wert verbergen (geschützt)");
+				m_prot.UseMnemonic = false;
+				m_prot.AutoSize = false;
+				m_prot.ForeColor = p.Text;
+				m_prot.BackColor = p.Bg;
+				m_prot.Bounds = new Rectangle(pad, pad + S(72), width - 2 * pad, S(24));
+				this.Controls.Add(m_prot);
+
+				m_err = MakeLabel(string.Empty, p.Weak);
+				m_err.Bounds = new Rectangle(pad, pad + S(104), width - 2 * pad, S(36));
+				m_err.Visible = false;
+				this.Controls.Add(m_err);
+
+				AboutDialog.InfoButton cancel = new AboutDialog.InfoButton(L.T("Abbrechen"), null, false, p, k);
+				cancel.DialogResult = DialogResult.Cancel;
+				this.Controls.Add(cancel);
+				AboutDialog.InfoButton add = new AboutDialog.InfoButton(L.T("Hinzufügen"), null, true, p, k);
+				this.Controls.Add(add);
+				int by = pad + S(146);
+				add.Location = new Point(width - pad - add.Width, by);
+				cancel.Location = new Point(add.Left - S(8) - cancel.Width, by);
+				int bottom = by + Math.Max(add.Height, cancel.Height) + pad;
+				this.ClientSize = new Size(width, bottom);
+				this.AcceptButton = add;
+				this.CancelButton = cancel;
+				add.Click += delegate
+				{
+					string name = this.FieldName;
+					string err = ((name.Length == 0) ? L.T("Ein Feldname wird benötigt.") :
+						((m_validate != null) ? m_validate(name) : null));
+					if(!string.IsNullOrEmpty(err))
+					{
+						m_err.Text = err;
+						m_err.Visible = true;
+						return;
+					}
+					this.DialogResult = DialogResult.OK;
+					this.Close();
+				};
+				this.Shown += delegate { m_name.Focus(); };
+			}
+
+			private int S(float v)
+			{
+				return (int)Math.Round(v * k);
+			}
+
+			private static Label MakeLabel(string text, Color c)
+			{
+				Label l = new Label();
+				l.Text = text;
+				l.AutoSize = false;
+				l.UseMnemonic = false;
+				l.ForeColor = c;
+				l.BackColor = Color.Transparent;
+				l.TextAlign = ContentAlignment.MiddleLeft;
+				return l;
+			}
+
+			private TextBox MakeBox(Palette p, int x, int y, int w)
+			{
+				TextBox b = new TextBox();
+				b.BorderStyle = BorderStyle.FixedSingle;
+				b.BackColor = p.Card;
+				b.ForeColor = p.Text;
+				b.Font = this.Font;
+				int h = Math.Max(S(26), b.PreferredHeight);
+				b.Bounds = new Rectangle(x, y, w, h);
+				return b;
 			}
 		}
 
@@ -686,6 +1430,15 @@ namespace FluentTheme
 			m_hits.Add(h);
 		}
 
+		/// <summary>Bereich, der per Doppelklick bearbeitet wird (zusätzlich zum Einzelklick).</summary>
+		private void AddEditHit(Rectangle r, Action dbl)
+		{
+			Hit h = new Hit();
+			h.Rect = r;
+			h.DoubleClick = dbl;
+			m_hits.Add(h);
+		}
+
 		private int ButtonSize
 		{
 			get { return Math.Max(D(28), m_fBase.Height + D(8)); }
@@ -711,6 +1464,9 @@ namespace FluentTheme
 			}
 			DrawGlyph(g, copied ? Glyph.Check : b.Glyph, rb, copied ? m_p.Good : m_p.Text, bg);
 			AddHit(rb, b.Click, b.Tip, b.Glyph == Glyph.Copy);
+			// Auge-Knöpfe dürfen auch während des Bearbeitens geklickt werden
+			if((b.Glyph == Glyph.Eye) || (b.Glyph == Glyph.EyeOff))
+				m_hits[m_hits.Count - 1].IsReveal = true;
 		}
 
 		/// <summary>„Kopiert ✓ · wird nach x s geleert“ links neben dem gedrückten Kopieren-Knopf.</summary>
@@ -758,6 +1514,15 @@ namespace FluentTheme
 			return null;
 		}
 
+		private Hit EditHitAt(Point pt)
+		{
+			foreach(Hit h in m_hits)
+			{
+				if((h.DoubleClick != null) && h.Rect.Contains(pt)) return h;
+			}
+			return null;
+		}
+
 		private static int TextWidth(Graphics g, string text, Font f)
 		{
 			if(string.IsNullOrEmpty(text)) return 0;
@@ -790,6 +1555,7 @@ namespace FluentTheme
 			Graphics g = e.Graphics;
 			g.Clear(m_p.Bg);
 			m_hits.Clear();
+			m_valueRects.Clear();
 			m_notesPlaced = false;
 			m_fieldUsed = 0;
 			try { PaintContent(g); }
@@ -801,6 +1567,22 @@ namespace FluentTheme
 					this.ClientRectangle, m_p.Sub, TextFormatFlags.HorizontalCenter |
 					TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
 			}
+			// Wertflächen in Inhaltskoordinaten umrechnen (ohne Bildlauf): der Bildlauf kann sich
+			// nach dem Zeichnen durch den Fokus des Editors noch ändern.
+			if(m_valueRects.Count > 0)
+			{
+				Point sp = this.AutoScrollPosition;
+				if((sp.X != 0) || (sp.Y != 0))
+				{
+					List<string> keys = new List<string>(m_valueRects.Keys);
+					foreach(string k in keys)
+					{
+						Rectangle r = m_valueRects[k];
+						r.Offset(-sp.X, -sp.Y);
+						m_valueRects[k] = r;
+					}
+				}
+			}
 			// Nicht mehr gebrauchte Textfelder ausblenden und leeren (kein alter Inhalt im Hintergrund)
 			if(!m_notesPlaced && (m_notesBox != null) && m_notesBox.Visible)
 			{
@@ -809,6 +1591,7 @@ namespace FluentTheme
 			}
 			for(int i = m_fieldUsed; i < m_fieldBoxes.Count; ++i)
 			{
+				if(m_fieldBoxes[i] == m_editBox) continue;
 				if(m_fieldBoxes[i].Visible)
 				{
 					m_fieldBoxes[i].Visible = false;
@@ -872,11 +1655,18 @@ namespace FluentTheme
 			int ty = y + (tile - titleH - pathH) / 2;
 			string title = pe.Strings.ReadSafe(PwDefs.TitleField);
 			Rectangle rTitle = new Rectangle(tx, ty, titleW, titleH);
+			m_valueRects[PwDefs.TitleField] = rTitle;
 			// Titel markierbar (Strg+C oder Rechtsklick), wie Benutzername und Notizen
 			if(title.Length == 0)
+			{
 				TextRenderer.DrawText(g, L.T("(ohne Titel)"), m_fTitle, rTitle, m_p.Sub, TfLine);
-			else if(!PlaceFieldBox(g, rTitle, title, m_fTitle, m_p.Text, title, m_p.Bg))
+				AddEditHit(rTitle, delegate { BeginValueEdit(PwDefs.TitleField, rTitle); });
+			}
+			else if(!PlaceFieldBox(g, rTitle, title, m_fTitle, m_p.Text, title, m_p.Bg, PwDefs.TitleField))
+			{
 				TextRenderer.DrawText(g, title, m_fTitle, rTitle, m_p.Text, TfLine);
+				AddEditHit(rTitle, delegate { BeginValueEdit(PwDefs.TitleField, rTitle); });
+			}
 			TextRenderer.DrawText(g, GroupPath(pe), m_fLabel, new Rectangle(tx, ty + titleH, titleW, pathH),
 				m_p.Sub, TfLine);
 			y += tile + D(12);
@@ -1017,12 +1807,25 @@ namespace FluentTheme
 		protected override void OnMouseDoubleClick(MouseEventArgs e)
 		{
 			base.OnMouseDoubleClick(e);
-			if((e.Button != MouseButtons.Left) || (SplitterAt(e.Location) < 0)) return;
-			// Doppelklick auf die Lücke: alle Karten wieder gleich breit
-			for(int i = 0; i < 3; ++i) m_colRatio[i] = 1f / 3f;
-			Invalidate();
-			EventHandler h = ColumnsChanged;
-			if(h != null) h(this, EventArgs.Empty);
+			// Einzelklick (z. B. URL öffnen) nicht ausführen, wenn ein Doppelklick kommt
+			m_clickTimer.Stop();
+			m_pendingClick = null;
+			if(e.Button != MouseButtons.Left) return;
+			if(SplitterAt(e.Location) >= 0)
+			{
+				// Doppelklick auf die Lücke: alle Karten wieder gleich breit
+				for(int i = 0; i < 3; ++i) m_colRatio[i] = 1f / 3f;
+				Invalidate();
+				EventHandler h = ColumnsChanged;
+				if(h != null) h(this, EventArgs.Empty);
+				return;
+			}
+			Hit ed = EditHitAt(e.Location);
+			if(ed != null)
+			{
+				try { ed.DoubleClick(); }
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+			}
 		}
 
 		/// <summary>Beim Ziehen: Grenze zwischen Karte k und k+1 auf die Mausposition setzen.</summary>
@@ -1081,7 +1884,8 @@ namespace FluentTheme
 		}
 
 		private int Row(Graphics g, Rectangle r, int y, int lw, string label, string value, Font font,
-			Color color, bool draw, bool lineBelow, string valueTip, Action valueClick, bool selectable, Btn[] btns)
+			Color color, bool draw, bool lineBelow, string valueTip, Action valueClick, bool selectable, Btn[] btns,
+			string boxField, string editField)
 		{
 			int rowH = m_rowH;
 			if(!draw) return y + rowH;
@@ -1104,6 +1908,9 @@ namespace FluentTheme
 
 			int vx = lx + lw;
 			Rectangle rv = new Rectangle(vx, y, Math.Max(0, bx - vx - D(6)), rowH);
+			// Vollständige Wertfläche merken: der Editor soll die ganze Zelle überdecken
+			if(!string.IsNullOrEmpty(editField)) m_valueRects[editField] = rv;
+			else if(!string.IsNullOrEmpty(boxField)) m_valueRects[boxField] = rv;
 			string shown = (value ?? string.Empty).Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
 			if(shown.Length == 0) TextRenderer.DrawText(g, "–", font, rv, m_p.Sub, TfLine);
 			else if(valueClick != null)
@@ -1115,9 +1922,9 @@ namespace FluentTheme
 				TextRenderer.DrawText(g, shown, hotLink ? m_fLink : font, rv, color, TfLine);
 				AddHit(rl, valueClick, valueTip);
 			}
-			else if(selectable && PlaceFieldBox(g, rv, shown, font, color, valueTip))
+			else if(selectable && PlaceFieldBox(g, rv, shown, font, color, valueTip, boxField))
 			{
-				// Wert steht in einem markierbaren Textfeld (einzelne Teile kopieren)
+				// Wert steht in einem markierbaren Textfeld (einzelne Teile kopieren, Doppelklick bearbeitet)
 			}
 			else
 			{
@@ -1125,6 +1932,11 @@ namespace FluentTheme
 				if(!string.IsNullOrEmpty(valueTip) && (TextWidth(g, shown, font) > rv.Width))
 					AddHit(rv, null, valueTip);
 			}
+			// Doppelklick auf den Wert (Passwort, URL, geschützte/eigene Felder) bearbeitet ihn
+			if(!string.IsNullOrEmpty(editField))
+				AddEditHit(rv, delegate { BeginValueEdit(editField, rv); });
+			else if(!string.IsNullOrEmpty(boxField))
+				AddEditHit(rv, delegate { BeginValueEdit(boxField, rv); });
 
 			if(!copiedBtn.IsEmpty)
 			{
@@ -1158,26 +1970,29 @@ namespace FluentTheme
 			string url = pe.Strings.ReadSafe(PwDefs.UrlField);
 
 			y = Row(g, r, y, lw, L.T("Benutzername"), user, m_fBase, m_p.Text, draw, true, user, null, true, new Btn[] {
-				new Btn(Glyph.Copy, L.T("Benutzername kopieren"), delegate { CopyField(pe, PwDefs.UserNameField); }) });
+				new Btn(Glyph.Copy, L.T("Benutzername kopieren"), delegate { CopyField(pe, PwDefs.UserNameField); }) },
+				PwDefs.UserNameField, null);
 
 			string pwShown = (!hasPw ? string.Empty : (m_reveal ? psPw.ReadString() : Mask));
 			y = Row(g, r, y, lw, L.T("Passwort"), pwShown, m_reveal ? m_fMono : m_fBase, m_p.Text, draw, true, null, null,
 				false, new Btn[] {
 					new Btn(m_reveal ? Glyph.EyeOff : Glyph.Eye, m_reveal ? L.T("Passwort verbergen") :
 						L.T("Passwort anzeigen"), ToggleReveal),
-					new Btn(Glyph.Copy, L.T("Passwort kopieren"), delegate { CopyField(pe, PwDefs.PasswordField); }) });
+					new Btn(Glyph.Copy, L.T("Passwort kopieren"), delegate { CopyField(pe, PwDefs.PasswordField); }) },
+				null, PwDefs.PasswordField);
 
 			Action openUrl = null;
 			if(url.Trim().Length > 0) openUrl = delegate { OpenEntryUrl(pe); };
 			y = Row(g, r, y, lw, L.T("URL"), url, m_fBase, m_p.Link, draw, hasPw || (m_totp != null) || m_totpBad, url, openUrl,
 				false, new Btn[] {
 				new Btn(Glyph.Open, L.T("URL öffnen"), delegate { OpenEntryUrl(pe); }),
-				new Btn(Glyph.Copy, L.T("URL kopieren"), delegate { CopyField(pe, PwDefs.UrlField); }) });
+				new Btn(Glyph.Copy, L.T("URL kopieren"), delegate { CopyField(pe, PwDefs.UrlField); }) },
+				null, PwDefs.UrlField);
 
 			if(m_totp != null) y = TotpRow(g, r, y, lw, draw, hasPw);
 			else if(m_totpBad)
 				y = Row(g, r, y, lw, L.T("Einmalcode"), L.T("Kann nicht angezeigt werden"), m_fBase, m_p.Sub, draw, hasPw,
-					null, null, false, new Btn[0]);
+					null, null, false, new Btn[0], null, null);
 
 			if(hasPw)
 			{
@@ -1339,6 +2154,14 @@ namespace FluentTheme
 		{
 			PwEntry pe = m_entry;
 			int y = DrawCardFrame(g, r, L.T("Weitere Felder"), draw);
+			if(draw)
+			{
+				// Kopfzeile: „+“ (Kreis mit Kreuz) legt ein eigenes Feld an
+				int hh = Math.Max(D(38), m_fHead.Height + D(20));
+				int bs = this.ButtonSize;
+				Rectangle rb = new Rectangle(r.Right - D(10) - bs, r.Top + (hh - bs) / 2, bs, bs);
+				DrawIconButton(g, rb, new Btn(Glyph.Plus, L.T("Feld hinzufügen"), AddField));
+			}
 
 			List<KeyValuePair<string, ProtectedString>> list = new List<KeyValuePair<string, ProtectedString>>();
 			foreach(KeyValuePair<string, ProtectedString> kvp in pe.Strings)
@@ -1392,7 +2215,8 @@ namespace FluentTheme
 
 				y = Row(g, r, y, lw, key, masked ? (hasVal ? Mask : string.Empty) : val,
 					(prot && m_reveal) ? m_fMono : m_fBase, isUrl ? m_p.Link : m_p.Text, draw,
-					i < list.Count - 1, masked ? null : val, open, !prot && !isUrl, bl.ToArray());
+					i < list.Count - 1, masked ? null : val, open, !prot && !isUrl, bl.ToArray(),
+					((!prot && !isUrl) ? key : null), ((!prot && !isUrl) ? null : key));
 			}
 			return y + D(4) - r.Top;
 		}
@@ -1444,6 +2268,7 @@ namespace FluentTheme
 				int lh = Math.Max(m_rowH, bs + D(4));
 				if(draw)
 				{
+					m_notesEmptyRect = Rectangle.Empty;
 					Rectangle rb = new Rectangle(r.Right - D(10) - bs, y + (lh - bs) / 2, bs, bs);
 					Rectangle re = new Rectangle(rb.Left - D(2) - bs, rb.Top, bs, bs);
 					TextRenderer.DrawText(g, Mask, m_fBase, new Rectangle(innerX, y, Math.Max(0, re.Left - D(8) - innerX), lh),
@@ -1457,19 +2282,35 @@ namespace FluentTheme
 			}
 			else if(notes.Length == 0)
 			{
+				int bs = this.ButtonSize;
+				Rectangle rb = new Rectangle(r.Right - D(10) - bs, y + (m_rowH - bs) / 2, bs, bs);
+				Rectangle rn = new Rectangle(innerX, y, Math.Max(D(40), rb.Left - D(8) - innerX), m_rowH);
 				if(draw)
-					TextRenderer.DrawText(g, L.T("Keine Notizen"), m_fLabel, new Rectangle(innerX, y, innerW, m_rowH),
-						m_p.Sub, TfLine);
+				{
+					m_notesEmptyRect = ToContent(rn);
+					if(object.ReferenceEquals(m_notesBox, m_editBox))
+					{
+						// Gerade leere Notizen in Bearbeitung: Fläche belegen, Text nicht überschreiben
+						PlaceNotesBox(rn, string.Empty);
+					}
+					else
+					{
+						TextRenderer.DrawText(g, L.T("Keine Notizen"), m_fLabel, rn, m_p.Sub, TfLine);
+						DrawIconButton(g, rb, new Btn(Glyph.Edit, L.T("Notizen bearbeiten"), BeginNotesEdit));
+					}
+				}
 				y += m_rowH;
 			}
 			else
 			{
-				// Kopieren-Knopf rechts neben den Notizen
+				// Kopieren- und Bearbeiten-Knopf rechts neben den Notizen
 				int bs = this.ButtonSize;
 				Rectangle rb = new Rectangle(r.Right - D(10) - bs, y, bs, bs);
-				// Geschützte, gerade angezeigte Notizen: Knopf zum Verbergen links neben dem Kopieren-Knopf
-				Rectangle re = (notesProt ? new Rectangle(rb.Left - D(2) - bs, y, bs, bs) : Rectangle.Empty);
-				int textW = Math.Max(D(40), (notesProt ? re.Left : rb.Left) - D(8) - innerX);
+				// Notizen direkt bearbeiten (Stift)
+				Rectangle redit = new Rectangle(rb.Left - D(2) - bs, y, bs, bs);
+				// Geschützte, gerade angezeigte Notizen: Knopf zum Verbergen links neben dem Stift
+				Rectangle re = (notesProt ? new Rectangle(redit.Left - D(2) - bs, y, bs, bs) : Rectangle.Empty);
+				int textW = Math.Max(D(40), (notesProt ? re.Left : redit.Left) - D(8) - innerX);
 
 				Size ns = TextRenderer.MeasureText(g, notes, m_fBase, new Size(textW, int.MaxValue), nf);
 				int collapsed = m_fBase.Height * 6;
@@ -1477,10 +2318,12 @@ namespace FluentTheme
 				int nh = ((canExpand && !m_notesExpanded) ? collapsed : ns.Height);
 				if(draw)
 				{
+					m_notesEmptyRect = Rectangle.Empty;
 					Rectangle rn = new Rectangle(innerX, y + D(4), textW, nh);
 					// Als markierbares Textfeld, damit sich auch einzelne Teile kopieren lassen
 					if(!PlaceNotesBox(rn, notes)) TextRenderer.DrawText(g, notes, m_fBase, rn, m_p.Text, nf);
 					if(notesProt) DrawIconButton(g, re, new Btn(Glyph.EyeOff, L.T("Notizen verbergen"), ToggleReveal));
+					DrawIconButton(g, redit, new Btn(Glyph.Edit, L.T("Notizen bearbeiten"), BeginNotesEdit));
 					DrawIconButton(g, rb, new Btn(Glyph.Copy, L.T("Notizen kopieren"),
 						delegate { CopyField(pe, PwDefs.NotesField); }));
 					// „Kopiert“ liegt über der ersten Notizzeile – das Textfeld dort aussparen, sonst verdeckt es die Rückmeldung
@@ -1545,18 +2388,29 @@ namespace FluentTheme
 
 			if(this.MoreProps) y = MoreProperties(g, r, y, innerX, innerW, draw);
 
-			if(pe.Binaries.UCount > 0)
+			// Anhänge: Überschrift mit Knopf „Anhang hinzufügen“, darunter die Liste (oder ein Hinweis)
+			int abtn = this.ButtonSize;
+			int alineH = Math.Max(m_fBase.Height + D(8), abtn + D(4));
+			int aheadH = Math.Max(alineH, m_fLabel.Height + D(12));
+			if(draw)
 			{
-				int lineH = m_fBase.Height + D(8);
+				using(Pen p = new Pen(m_p.RowLine)) { g.DrawLine(p, r.Left + D(10), y, r.Right - D(10), y); }
+				Rectangle ra = new Rectangle(r.Right - D(10) - abtn, y + (aheadH - abtn) / 2, abtn, abtn);
+				TextRenderer.DrawText(g, L.T("Anhänge"), m_fLabel,
+					new Rectangle(innerX, y, Math.Max(0, ra.Left - D(8) - innerX), aheadH), m_p.Sub, TfLine);
+				DrawIconButton(g, ra, new Btn(Glyph.Plus, L.T("Anhang hinzufügen"), AddAttachments));
+			}
+			y += aheadH;
+
+			if(pe.Binaries.UCount == 0)
+			{
 				if(draw)
-				{
-					using(Pen p = new Pen(m_p.RowLine)) { g.DrawLine(p, r.Left + D(10), y, r.Right - D(10), y); }
-					TextRenderer.DrawText(g, L.T("Anhänge"), m_fLabel, new Rectangle(innerX, y + D(8), innerW,
-						m_fLabel.Height + D(2)), m_p.Sub, TfLine);
-				}
-				y += D(12) + m_fLabel.Height;
-				int bs = this.ButtonSize;
-				lineH = Math.Max(lineH, bs + D(4));
+					TextRenderer.DrawText(g, L.T("Keine Anhänge"), m_fLabel, new Rectangle(innerX, y, innerW, alineH),
+						m_p.Sub, TfLine);
+				y += alineH;
+			}
+			else
+			{
 				foreach(KeyValuePair<string, ProtectedBinary> kvp in pe.Binaries)
 				{
 					if(draw)
@@ -1569,21 +2423,21 @@ namespace FluentTheme
 						int bx = r.Right - D(10);
 						for(int i = ab.Length - 1; i >= 0; --i)
 						{
-							bx -= bs;
-							DrawIconButton(g, new Rectangle(bx, y + (lineH - bs) / 2, bs, bs), ab[i]);
+							bx -= abtn;
+							DrawIconButton(g, new Rectangle(bx, y + (alineH - abtn) / 2, abtn, abtn), ab[i]);
 							bx -= D(2);
 						}
 						string sz = FormatSize(pb.Length);
 						int sw = TextWidth(g, sz, m_fLabel);
-						Rectangle rName = new Rectangle(innerX, y, Math.Max(0, bx - D(10) - sw - D(10) - innerX), lineH);
+						Rectangle rName = new Rectangle(innerX, y, Math.Max(0, bx - D(10) - sw - D(10) - innerX), alineH);
 						TextRenderer.DrawText(g, name, m_fBase, rName, m_p.Text, TfLine);
-						TextRenderer.DrawText(g, sz, m_fLabel, new Rectangle(bx - D(10) - sw, y, sw + D(2), lineH), m_p.Sub, TfLine);
+						TextRenderer.DrawText(g, sz, m_fLabel, new Rectangle(bx - D(10) - sw, y, sw + D(2), alineH), m_p.Sub, TfLine);
 						AddHit(rName, delegate { OpenAttachment(name, pb); }, L.F("Öffnen: {0}", name));
 					}
-					y += lineH;
+					y += alineH;
 				}
-				y += D(6);
 			}
+			y += D(6);
 			return y + D(2) - r.Top;
 		}
 
@@ -1704,6 +2558,25 @@ namespace FluentTheme
 					g.DrawLines(p, new PointF[] { new PointF(cx - h * 0.8f, cy + h * 0.05f),
 						new PointF(cx - h * 0.2f, cy + h * 0.65f), new PointF(cx + h * 0.85f, cy - h * 0.6f) });
 				}
+				else if(gl == Glyph.Plus)
+				{
+					// Kreis mit Kreuz: „Feld hinzufügen“
+					float rr = u * 0.42f;
+					g.DrawEllipse(p, cx - rr, cy - rr, 2f * rr, 2f * rr);
+					g.DrawLine(p, cx - rr * 0.55f, cy, cx + rr * 0.55f, cy);
+					g.DrawLine(p, cx, cy - rr * 0.55f, cx, cy + rr * 0.55f);
+				}
+				else if(gl == Glyph.Edit)
+				{
+					// Stift, schräg: Spitze unten links, Schaftende oben rechts
+					PointF tip = new PointF(cx - h * 0.9f, cy + h * 0.9f);
+					PointF side = new PointF(cx - h * 0.25f, cy + h * 0.7f);
+					PointF top = new PointF(cx + h * 0.85f, cy - h * 0.35f);
+					PointF end = new PointF(cx + h * 0.35f, cy - h * 0.85f);
+					g.DrawLines(p, new PointF[] { tip, side, top, end, tip });
+					// Trennlinie zum Schaftende (Radiergummi/Metallhülse)
+					g.DrawLine(p, cx - h * 0.17f, cy - h * 0.56f, cx + h * 0.24f, cy - h * 0.27f);
+				}
 				else if(gl == Glyph.Save)
 				{
 					// Pfeil nach unten in eine Ablage
@@ -1786,11 +2659,74 @@ namespace FluentTheme
 			}
 		}
 
+		/// <summary>Liegt der Klick auf dem gerade offenen Editor (Wert oder Notizen)?</summary>
+		private bool IsInsideEditor(Point pt)
+		{
+			if((m_valueEdit != null) && m_valueEdit.Visible && m_valueEdit.Bounds.Contains(pt)) return true;
+			if((m_editBox != null) && m_editBox.Visible && m_editBox.Bounds.Contains(pt)) return true;
+			return false;
+		}
+
+		/// <summary>Auge-Knopf direkt beim Mausabsetzen verarbeiten: kein Fokuswechsel (Editor bleibt
+		/// offen), und der Klick wird nicht zusätzlich über OnMouseClick umgeschaltet.</summary>
+		protected override void WndProc(ref Message m)
+		{
+			const int WM_LBUTTONDOWN = 0x0201;
+			if(m.Msg == WM_LBUTTONDOWN)
+			{
+				m_revealDown = false;
+				long lp = m.LParam.ToInt64();
+				Point pt = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+				Hit h = HitAt(pt);
+				if((h != null) && h.IsReveal && (h.Click != null))
+				{
+					m_revealDown = true;
+					try { ExecuteClick(h); }
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+					return;
+				}
+				// Klick außerhalb des Editors beendet die Bearbeitung (wie Enter: übernehmen)
+				if(m_editOn && !IsInsideEditor(pt)) CommitEdit();
+			}
+			base.WndProc(ref m);
+		}
+
 		protected override void OnMouseClick(MouseEventArgs e)
 		{
 			base.OnMouseClick(e);
 			if(e.Button != MouseButtons.Left) return;
+			// Auge wurde bereits im WndProc auf Mausabsetzen umgeschaltet – nicht noch einmal.
+			if(m_revealDown)
+			{
+				m_revealDown = false;
+				return;
+			}
 			Hit h = HitAt(e.Location);
+			if((h == null) || (h.Click == null)) return;
+			// Während des Bearbeitens nur den Auge-Knopf zulassen (Passwort anzeigen/verbergen),
+			// sonst würden Kopieren/Öffnen die Eingabe stören.
+			if(m_editOn && !h.IsReveal) return;
+			// Ist die Stelle auch per Doppelklick bearbeitbar, den Einzelklick kurz zurückhalten
+			if(EditHitAt(e.Location) != null)
+			{
+				m_pendingClick = h;
+				m_clickTimer.Stop();
+				m_clickTimer.Start();
+				return;
+			}
+			ExecuteClick(h);
+		}
+
+		private void OnClickTimerTick(object sender, EventArgs e)
+		{
+			m_clickTimer.Stop();
+			Hit h = m_pendingClick;
+			m_pendingClick = null;
+			if(h != null) ExecuteClick(h);
+		}
+
+		private void ExecuteClick(Hit h)
+		{
 			if((h == null) || (h.Click == null)) return;
 			try
 			{

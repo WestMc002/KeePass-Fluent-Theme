@@ -136,6 +136,14 @@ namespace FluentTheme
 				{ "Klicken zum Kopieren", "Click to copy" },
 				{ "Weitere Felder", "Other fields" },
 				{ "Keine weiteren Felder", "No other fields" },
+				{ "Feld hinzufügen", "Add field" },
+				{ "Name", "Name" },
+				{ "Wert", "Value" },
+				{ "Hinzufügen", "Add" },
+				{ "Ein Feldname wird benötigt.", "A field name is required." },
+				{ "Standardfelder können nicht als eigenes Feld angelegt werden.", "Standard fields cannot be added as custom fields." },
+				{ "Dieser Feldname ist bereits vorhanden.", "This field name already exists." },
+				{ "Wert verbergen (geschützt)", "Hide value (protected)" },
 				{ "Verbergen", "Hide" },
 				{ "Anzeigen", "Show" },
 				{ "Öffnen", "Open" },
@@ -143,6 +151,7 @@ namespace FluentTheme
 				{ "Notizen und Info", "Notes and info" },
 				{ "Keine Notizen", "No notes" },
 				{ "Notizen kopieren", "Copy notes" },
+				{ "Notizen bearbeiten", "Edit notes" },
 				{ "Weniger anzeigen", "Show less" },
 				{ "Mehr anzeigen", "Show more" },
 				{ "Erstellt", "Created" },
@@ -157,6 +166,9 @@ namespace FluentTheme
 
 				// Anhang speichern
 				{ "Anhang speichern", "Save attachment" },
+				{ "Anhang hinzufügen", "Add attachment" },
+				{ "Keine Anhänge", "No attachments" },
+				{ "Der Anhang konnte nicht hinzugefügt werden. Bitte prüfen, ob die Datei lesbar ist.", "The attachment could not be added. Please check that the file can be read." },
 				{ "Alle Dateien (*.*)|*.*", "All files (*.*)|*.*" },
 				{ "Der Anhang konnte nicht gespeichert werden. Bitte prüfen, ob der Ordner beschreibbar ist und die Datei nicht gerade geöffnet ist.", "The attachment could not be saved. Please check that the folder is writable and the file is not open." },
 
