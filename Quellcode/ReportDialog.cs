@@ -107,14 +107,13 @@ namespace FluentTheme
 			this.Controls.Add(m_mask);
 			y += Math.Max(m_mask.PreferredSize.Height, S(20)) + S(20);
 
-			m_copy = new AboutDialog.InfoButton(L.T("Kopieren"), null, true, p, k);
-			m_copy.Width = Math.Max(m_copy.Width, S(110));
+			m_copy = new AboutDialog.InfoButton(L.T("Kopieren"), "copy", true, p, k);
 			m_copy.Click += delegate { CopyAndClose(); };
 			AboutDialog.InfoButton close = new AboutDialog.InfoButton(L.T("Schließen"), null, false, p, k);
-			close.Width = Math.Max(close.Width, S(110));
+			AboutDialog.InfoButton.SameWidth(new AboutDialog.InfoButton[] { m_copy, close });
 			close.DialogResult = DialogResult.Cancel;
 			close.Location = new Point(W - pad - close.Width, y);
-			m_copy.Location = new Point(close.Left - S(8) - m_copy.Width, y);
+			m_copy.Location = new Point(close.Left - S(10) - m_copy.Width, y);
 			this.Controls.Add(m_copy);
 			this.Controls.Add(close);
 			this.AcceptButton = m_copy;

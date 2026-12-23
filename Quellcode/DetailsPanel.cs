@@ -2223,12 +2223,12 @@ namespace FluentTheme
 
 		private static string FmtDate(DateTime utc)
 		{
-			return utc.ToLocalTime().ToString(L.DateFormat, CultureInfo.CurrentCulture);
+			return L.Date(utc.ToLocalTime());
 		}
 
 		private static string FmtDateTime(DateTime utc)
 		{
-			return utc.ToLocalTime().ToString(L.DateFormat + " HH:mm", CultureInfo.CurrentCulture);
+			return L.DateTimeText(utc.ToLocalTime());
 		}
 
 		private int MetaHeight

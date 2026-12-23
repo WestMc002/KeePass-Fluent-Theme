@@ -37,8 +37,8 @@ Funktionen
 ----------
 - Windows-11-Farben, Hell- und Dunkelmodus (folgt Windows oder fest)
 - Windows-Akzentfarbe oder eine eigene Akzentfarbe
-- Moderne Menüs, Symbolleiste mit farbigen Fluent-Symbolen,
-  Registerkarten und schmale Scrollleisten
+- Moderne Menüs, Symbolleiste mit farbigen Fluent-Symbolen in drei
+  Größen, Registerkarten und schmale Scrollleisten
 - Modernes Suchfeld mit Lupe und Knopf zum Leeren
 - Meldungen und Tooltips des Plugins im selben Design (hell und dunkel),
   auch die Tooltips der Symbolleiste
@@ -88,6 +88,7 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
 - Wie Windows / Hell / Dunkel
 - Akzentfarbe (Standard: Windows-Akzentfarbe)
 - Zeilenhöhe der Eintragsliste (22, 24, 28 oder 32 Pixel)
+- Symbolleiste: Normal (wie KeePass), Groß oder Sehr groß
 - Moderne Detailansicht (aus = KeePass-Standardansicht)
 - Höhe der Detailansicht automatisch anpassen
 - Weitere Protokolle in Zusatzfeldern anklickbar (ftp, ssh …; Standard: aus –
@@ -102,12 +103,17 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
 - Moderne Symbole in der Symbolleiste
 - Version in der Statusleiste (ein- oder ausblenden)
 - Sprache: Automatisch, Deutsch oder English (gilt nach einem Neustart
-  von KeePass)
+  von KeePass; weitere Sprachen erscheinen hier, sobald es sie gibt)
 - Fehlerbericht kopieren (nur bei Problemen; zeigt den Bericht vorher an,
   Pfade, Benutzer- und Datenbanknamen sind standardmäßig gekürzt)
 - Fluent-Design ausschalten (KeePass-Standard; gilt nach einem Neustart
   von KeePass, danach steht im Menü nur noch "Fluent-Design einschalten")
 - Info über Fluent Theme
+- Entwickleroptionen: nur sichtbar, wenn man beim Öffnen des Menüs die
+  Umschalttaste gedrückt hält. Schalter zum Eingrenzen von
+  Darstellungsproblemen der Eintragsliste; normalerweise nicht nötig.
+  Steht ein Schalter nicht auf dem Standard, ist das Menü immer sichtbar,
+  und der Fehlerbericht nennt ihn.
 
 Die Einstellungen speichert KeePass in seiner Konfigurationsdatei
 (KeePass.config.xml), Schlüssel beginnen mit "FluentTheme.".
@@ -116,9 +122,10 @@ Die Einstellungen speichert KeePass in seiner Konfigurationsdatei
 Hinweise
 --------
 - Sprache: Mit "Automatisch" folgt das Plugin der Sprache von KeePass.
-  Ist KeePass auf Deutsch eingestellt, erscheint es auf Deutsch, sonst
-  auf Englisch. Unter Extras > Fluent-Design > Sprache lässt sich
-  Deutsch oder English auch fest einstellen.
+  Gibt es das Plugin in dieser Sprache, erscheint es darin, sonst auf
+  Englisch. Unter Extras > Fluent-Design > Sprache lässt sich eine
+  Sprache auch fest einstellen. Weitere Sprachen kommen dazu, wenn
+  jemand eine Übersetzung beisteuert (Angebot gern als Issue auf GitHub).
 - Das Plugin ändert keine Daten in der Datenbank, nur die Darstellung.
 - Wie lange KeePass die Zwischenablage nach dem Kopieren behält,
   stellt man in KeePass selbst ein: Extras > Optionen > Sicherheit.

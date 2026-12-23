@@ -37,8 +37,8 @@ Features
 --------
 - Windows 11 colors, light and dark mode (follows Windows or fixed)
 - Windows accent color or a custom accent color
-- Modern menus, toolbar with colored Fluent icons, tabs and slim
-  scroll bars
+- Modern menus, toolbar with colored Fluent icons in three sizes,
+  tabs and slim scroll bars
 - Modern search box with magnifier and clear button
 - Messages and tooltips of the plugin in the same design (light and
   dark), including the toolbar tooltips
@@ -87,6 +87,7 @@ All settings are in the menu Tools > Fluent Design:
 - Like Windows / Light / Dark
 - Accent color (default: Windows accent color)
 - Row height of the entry list (22, 24, 28 or 32 pixels)
+- Toolbar: Normal (like KeePass), Large or Extra large
 - Modern entry details (off = standard KeePass view)
 - Adjust height of entry details automatically
 - More protocols clickable in additional fields (ftp, ssh …; default: off –
@@ -101,12 +102,16 @@ All settings are in the menu Tools > Fluent Design:
 - Modern toolbar icons
 - Version in the status bar (show or hide)
 - Language: Automatic, Deutsch or English (applies after restarting
-  KeePass)
+  KeePass; further languages appear here once they exist)
 - Copy error report (only in case of problems; shows the report first,
   paths, user and database names are shortened by default)
 - Turn off Fluent design (KeePass default; takes effect after restarting
   KeePass, afterwards the menu only offers "Turn on Fluent design")
 - About Fluent Theme
+- Developer options: only visible if you hold down Shift while opening
+  the menu. Switches for narrowing down display problems of the entry
+  list; normally not needed. If a switch is not at its default, the
+  menu is always visible and the error report names it.
 
 KeePass stores the settings in its configuration file
 (KeePass.config.xml); keys start with "FluentTheme.".
@@ -115,9 +120,10 @@ KeePass stores the settings in its configuration file
 Notes
 -----
 - Language: with "Automatic" the plugin follows the language of
-  KeePass. If KeePass is set to German, it appears in German, otherwise
-  in English. Under Tools > Fluent Design > Language you can also set
-  Deutsch or English permanently.
+  KeePass. If the plugin is available in that language, it appears in
+  it, otherwise in English. Under Tools > Fluent Design > Language you
+  can also set a language permanently. More languages are added when
+  someone contributes a translation (offers welcome as a GitHub issue).
 - The plugin does not change any data in the database, only the
   appearance.
 - How long KeePass keeps copied data in the clipboard is set in KeePass

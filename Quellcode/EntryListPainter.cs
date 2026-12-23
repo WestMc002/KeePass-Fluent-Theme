@@ -34,6 +34,19 @@ namespace FluentTheme
 		private int m_expiryDays = 14;   // 0 = keine Ablauf-Badges
 		private Font m_badgeFont;
 		private EmptyAreaPainter m_empty;
+
+		// Schalter zur Fehlersuche (Issue #12: auf einer Windows-Insider-Version blieben die Zeilen nach
+		// dem sekündlichen Aktualisieren durch KeePassOTP leer, erst ab 1.66). Standard: alles an außer
+		// EraseOnlyOutsideRows – das war die Ursache; ohne bleibt die Liste auch beim Überfahren ruhig.
+		/// <summary>Zeilen über einen Puffer zeichnen (seit 1.66).</summary>
+		internal static bool UseRowBuffer = true;
+		/// <summary>Beim Löschen des Hintergrunds die Zeilen auslassen (seit 1.66).</summary>
+		internal static bool EraseOnlyOutsideRows = false;
+		/// <summary>Doppelpufferung der Liste regelmäßig prüfen und neu setzen (seit 1.66).</summary>
+		internal static bool KeepDoubleBuffer = true;
+		/// <summary>Schaltet ein anderes Plugin das Zeichnen wieder ein (WM_SETREDRAW), die Liste sofort
+		/// vollständig neu zeichnen (neu).</summary>
+		internal static bool RedrawAfterUpdate = true;
 		// Doppelpufferung: wie oft neu gesetzt (Diagnose) und Schutz gegen einen Kreislauf, falls
 		// etwas anderes sie immer wieder abschaltet (Issue #12)
 		private static int s_dbSet;
@@ -188,8 +201,15 @@ namespace FluentTheme
 		{
 			get
 			{
-				if((s_dbSet == 0) && !s_dbGaveUp) return string.Empty;
-				return "Doppelpufferung der Liste: " + s_dbSet.ToString() + "x neu gesetzt" +
+				string sw = string.Empty;
+				if(!UseRowBuffer) sw += " Zeilenpuffer aus;";
+				if(EraseOnlyOutsideRows) sw += " Hintergrund nur außerhalb der Zeilen;";
+				if(!KeepDoubleBuffer) sw += " Doppelpufferung nicht nachsetzen;";
+				if(!RedrawAfterUpdate) sw += " kein sofortiges Neuzeichnen;";
+				string r = ((sw.Length > 0) ? ("Entwickleroptionen:" + sw.TrimEnd(';')) : string.Empty);
+				if((s_dbSet == 0) && !s_dbGaveUp) return r;
+				return ((r.Length > 0) ? (r + Environment.NewLine) : string.Empty) +
+					"Doppelpufferung der Liste: " + s_dbSet.ToString() + "x neu gesetzt" +
 					(s_dbGaveUp ? ", danach aufgegeben (wird laufend abgeschaltet)" : string.Empty);
 			}
 		}
@@ -203,7 +223,7 @@ namespace FluentTheme
 			// Doppelpufferung prüfen und bei Bedarf wieder einschalten: KeePass bzw. WinForms setzen die
 			// erweiterten Stile der Liste gelegentlich neu. Ohne sie zeichnet die Liste jede Zeile
 			// sichtbar Schritt für Schritt (beim Überfahren kurz nur der Hintergrund: Flackern).
-			if(m_lv.IsHandleCreated && !s_dbGaveUp && !NativeMethods.HasListDoubleBuffer(m_lv))
+			if(m_lv.IsHandleCreated && KeepDoubleBuffer && !s_dbGaveUp && !NativeMethods.HasListDoubleBuffer(m_lv))
 			{
 				// Mehr als 5-mal in 10 Sekunden: Es schaltet sie offenbar etwas laufend ab – dann nicht
 				// weiter dagegen ankämpfen, jedes Setzen zeichnet die Liste neu
@@ -364,6 +384,7 @@ namespace FluentTheme
 		/// der Hintergrund zu sehen, ohne Symbol und Text – die Zellen flackerten.</summary>
 		private bool PaintRowBuffered(Graphics g, ListViewItem item, int itemIndex)
 		{
+			if(!UseRowBuffer) return PaintRow(g, item, itemIndex);
 			Rectangle r;
 			try { r = item.Bounds; }
 			catch(Exception) { return PaintRow(g, item, itemIndex); }
@@ -713,7 +734,7 @@ namespace FluentTheme
 				// Zeilen nicht vorab löschen (jede Zeile füllt ihren Hintergrund in PaintRow selbst), nur
 				// die Flächen außerhalb der Zeilen. Das Löschen landete sofort auf dem Bildschirm: Beim
 				// Überfahren war eine Zeile kurz leer, bevor sie neu gezeichnet wurde (Flackern).
-				if((m.Msg == WM_ERASEBKGND) && m_owner.m_attached && (m_owner.m_p != null) &&
+				if((m.Msg == WM_ERASEBKGND) && EraseOnlyOutsideRows && m_owner.m_attached && (m_owner.m_p != null) &&
 					(m_owner.m_lv.View == View.Details) && (m.WParam != IntPtr.Zero))
 				{
 					try
@@ -731,12 +752,31 @@ namespace FluentTheme
 					catch(Exception ex) { FluentThemeExt.Report(ex); }
 				}
 				base.WndProc(ref m);
+				// Zeichnen wieder eingeschaltet (z. B. KeePassOTP nach dem Aktualisieren seiner Spalte, jede
+				// Sekunde): sofort vollständig neu zeichnen, statt auf das spätere Neuzeichnen zu warten
+				if((m.Msg == WM_SETREDRAW) && (m.WParam != IntPtr.Zero) && RedrawAfterUpdate &&
+					m_owner.m_attached && (m_owner.m_p != null))
+				{
+					try
+					{
+						RedrawWindow(this.Handle, IntPtr.Zero, IntPtr.Zero,
+							RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+					}
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+					return;
+				}
 				if(m.Msg != WM_PAINT) return;
 				try { Paint(); }
 				catch(Exception ex) { FluentThemeExt.Report(ex); }
 			}
 
 			private const int WM_ERASEBKGND = 0x0014;
+			private const int WM_SETREDRAW = 0x000B;
+			private const uint RDW_INVALIDATE = 0x0001, RDW_ERASE = 0x0004, RDW_ALLCHILDREN = 0x0080,
+				RDW_UPDATENOW = 0x0100;
+
+			[DllImport("user32.dll")]
+			private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 			private const int WM_REFLECT_NOTIFY = 0x204E; // von WinForms an die Liste zurückgereichtes WM_NOTIFY
 			private const int NM_CUSTOMDRAW = -12;
 			private const int CDDS_PREPAINT = 0x0001;

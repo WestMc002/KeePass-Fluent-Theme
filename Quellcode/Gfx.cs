@@ -14,8 +14,10 @@ namespace FluentTheme
 		public static GraphicsPath Round(Rectangle r, int radius)
 		{
 			GraphicsPath p = new GraphicsPath();
-			int d = radius * 2;
-			if((radius <= 0) || (r.Width < d) || (r.Height < d))
+			// Radius höchstens die halbe Seite: Eine Pille (Radius = halbe Höhe) wäre nach dem Abzug
+			// von 1 px in Stroke sonst zu niedrig und bekäme einen eckigen Rahmen
+			int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+			if((radius <= 0) || (d < 2))
 			{
 				p.AddRectangle(r);
 				return p;
