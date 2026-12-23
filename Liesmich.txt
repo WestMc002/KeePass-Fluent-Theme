@@ -104,9 +104,9 @@ Alle Einstellungen stehen im Menü Extras > Fluent-Design:
   Fenster, die danach geöffnet werden)
 - Moderne Symbole in der Symbolleiste
 - Version in der Statusleiste (ein- oder ausblenden)
-- Sprache: Automatisch, Deutsch, English oder vereinfachtes Chinesisch
-  (gilt nach einem Neustart von KeePass; weitere Sprachen erscheinen
-  hier, sobald es sie gibt)
+- Sprache: Automatisch, Deutsch, English, brasilianisches Portugiesisch
+  oder vereinfachtes Chinesisch (gilt nach einem Neustart von KeePass;
+  weitere Sprachen erscheinen hier, sobald es sie gibt)
 - Fehlerbericht kopieren (nur bei Problemen; zeigt den Bericht vorher an,
   Pfade, Benutzer- und Datenbanknamen sind standardmäßig gekürzt)
 - Fluent-Design ausschalten (KeePass-Standard; gilt nach einem Neustart
@@ -129,6 +129,8 @@ Hinweise
   Englisch. Unter Extras > Fluent-Design > Sprache lässt sich eine
   Sprache auch fest einstellen. Weitere Sprachen kommen dazu, wenn
   jemand eine Übersetzung beisteuert (Angebot gern als Issue auf GitHub).
+- Dank an Wanderlei Hüttel für die brasilianisch-portugiesische
+  Übersetzung.
 - Dank an brokenpoems für die chinesische Übersetzung und die
   Unterstützung von KeeTrayTOTP und Steam Guard.
 - Das Plugin ändert keine Daten in der Datenbank, nur die Darstellung.

@@ -103,9 +103,9 @@ All settings are in the menu Tools > Fluent Design:
   windows opened afterwards)
 - Modern toolbar icons
 - Version in the status bar (show or hide)
-- Language: Automatic, Deutsch, English or Simplified Chinese
-  (applies after restarting KeePass; further languages appear here
-  once they exist)
+- Language: Automatic, Deutsch, English, Brazilian Portuguese or
+  Simplified Chinese (applies after restarting KeePass; further
+  languages appear here once they exist)
 - Copy error report (only in case of problems; shows the report first,
   paths, user and database names are shortened by default)
 - Turn off Fluent design (KeePass default; takes effect after restarting
@@ -127,6 +127,7 @@ Notes
   it, otherwise in English. Under Tools > Fluent Design > Language you
   can also set a language permanently. More languages are added when
   someone contributes a translation (offers welcome as a GitHub issue).
+- Thanks to Wanderlei Hüttel for the Brazilian Portuguese translation.
 - Thanks to brokenpoems for the Chinese translation and the support
   for KeeTrayTOTP and Steam Guard.
 - The plugin does not change any data in the database, only the

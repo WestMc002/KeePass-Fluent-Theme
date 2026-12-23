@@ -111,7 +111,7 @@ namespace FluentTheme
 			// ---------- Karte mit Eckdaten ----------
 			InfoCard card = new InfoCard(p, k);
 			card.Location = new Point(S(24), y);
-			card.Size = new Size(W - S(48), S(166));
+			card.Size = new Size(W - S(48), S(192));
 			card.Padding = new Padding(S(24), S(18), S(24), S(18));
 			TableLayoutPanel table = new TableLayoutPanel();
 			table.Dock = DockStyle.Fill;
@@ -136,7 +136,8 @@ namespace FluentTheme
 			catch(Exception) { }
 
 			AddRow(table, tip, L.T("Entwickler"), Author);
-			AddRow(table, tip, L.T("Übersetzung"), "简体中文: brokenpoems");
+			AddRow(table, tip, L.T("Übersetzung"), "Português (Brasil): Wanderlei Hüttel");
+			AddRow(table, tip, string.Empty, "简体中文: brokenpoems");
 			AddRow(table, tip, L.T("Erstellt"), built);
 			AddRow(table, tip, L.T("Farbschema"), scheme);
 			AddRow(table, tip, L.T("Plugin"), (string.IsNullOrEmpty(dll) ? "-" : dll));

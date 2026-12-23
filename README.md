@@ -17,7 +17,7 @@ Autor: Günther Schoder · [www.westmc002.de](https://www.westmc002.de)
 
 Modernes Windows-11-Design für [KeePass 2.x](https://keepass.info/) – Hell/Dunkel, Windows-Akzentfarbe, Detailansicht mit Karten, Anzeige von TOTP-Einmalcodes und Ablauf-Hinweisen. Das gewohnte KeePass-Layout bleibt erhalten: Gruppenbaum links, Eintragsliste rechts, Detailansicht darunter.
 
-Das Plugin spricht **Deutsch, Englisch und vereinfachtes Chinesisch**: automatisch wie KeePass oder fest eingestellt unter **Extras › Fluent-Design › Sprache**. Weitere Sprachen kommen dazu, wenn jemand eine Übersetzung beisteuert – Angebote gern als [Issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
+Das Plugin spricht **Deutsch, Englisch, brasilianisches Portugiesisch und vereinfachtes Chinesisch**: automatisch wie KeePass oder fest eingestellt unter **Extras › Fluent-Design › Sprache**. Weitere Sprachen kommen dazu, wenn jemand eine Übersetzung beisteuert – Angebote gern als [Issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
 
 ## Funktionen
 
@@ -104,7 +104,8 @@ Die Bilder zeigen die deutsche Oberfläche mit einer Demo-Datenbank.
 
 ## Dank
 
-brokenpoems – chinesische Übersetzung und Unterstützung für KeeTrayTOTP und Steam Guard ([PR #15](https://github.com/WestMc002/KeePass-Fluent-Theme/pull/15))
+- Wanderlei Hüttel – brasilianisch-portugiesische Übersetzung ([Issue #14](https://github.com/WestMc002/KeePass-Fluent-Theme/issues/14))
+- brokenpoems – chinesische Übersetzung und Unterstützung für KeeTrayTOTP und Steam Guard ([PR #15](https://github.com/WestMc002/KeePass-Fluent-Theme/pull/15))
 
 ## Lizenz
 
