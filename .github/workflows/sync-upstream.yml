@@ -1,0 +1,131 @@
+name: Sync upstream
+
+# Merges WestMc002/KeePass-Fluent-Theme main into this fork's main.
+# - Clean merges, and merges whose only conflict is keepass.version, are committed and pushed.
+# - Any other conflict aborts the merge, writes a report to the job summary and fails the run.
+#   Never resolve with `-X theirs`: it would drop fork-only code (DetailsPanel, PLGX, TOTP, zh-Hans).
+# - release.yml only runs for pushes touching keepass.version when the push uses a PAT
+#   (secret SYNC_TOKEN); pushes made with github.token never trigger other workflows.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Merge upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          UPSTREAM_URL="https://github.com/WestMc002/KeePass-Fluent-Theme.git"
+          UPSTREAM_REF="west/main"
+          MERGE_MSG="Merge upstream ${UPSTREAM_REF} into main"
+          version_note=""
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add west "$UPSTREAM_URL" 2>/dev/null || git remote set-url west "$UPSTREAM_URL"
+          git fetch --no-tags west "+refs/heads/main:refs/remotes/${UPSTREAM_REF}"
+
+          upstream_sha=$(git rev-parse "$UPSTREAM_REF")
+          if git merge-base --is-ancestor "$UPSTREAM_REF" HEAD; then
+            echo "Already up to date: ${UPSTREAM_REF} (${upstream_sha}) is contained in HEAD."
+            {
+              echo "## Sync upstream"
+              echo ""
+              echo "Already up to date: \`${UPSTREAM_REF}\` (\`${upstream_sha}\`) is contained in \`main\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "Upstream head: ${upstream_sha}"
+
+          set +e
+          git merge --no-ff --no-commit "$UPSTREAM_REF"
+          merge_rc=$?
+          set -e
+          unmerged=$(git diff --name-only --diff-filter=U)
+
+          if [ "$merge_rc" -ne 0 ]; then
+            if [ -z "$unmerged" ]; then
+              echo "::error::git merge failed without conflict markers (exit ${merge_rc})."
+              git merge --abort || true
+              exit 1
+            fi
+
+            if [ "$unmerged" != "keepass.version" ]; then
+              git merge --abort
+              {
+                echo "## Sync upstream: merge conflict"
+                echo ""
+                echo "Merging \`${UPSTREAM_REF}\` (\`${upstream_sha}\`) into \`main\` conflicted in:"
+                echo ""
+                echo '```'
+                echo "$unmerged"
+                echo '```'
+                echo ""
+                echo "Nothing was pushed. Resolve locally (do not use \`-X theirs\`):"
+                echo ""
+                echo '```'
+                echo "git fetch west main"
+                echo "git merge west/main"
+                echo "# edit the conflicted files, then:"
+                echo "git add <files> && git commit && git push"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Merge conflict in: $(echo "$unmerged" | tr '\n' ' ')"
+              exit 1
+            fi
+
+            # Only keepass.version conflicts: bump the fork version above both sides.
+            upstream_ver=$(git show "${UPSTREAM_REF}:keepass.version" | tr -d '\r' | sed -n 's/^Fluent Theme:\([0-9][0-9]*\)\.\([0-9][0-9]*\).*$/\1 \2/p' | head -n1)
+            head_ver=$(git show "HEAD:keepass.version" | tr -d '\r' | sed -n 's/^Fluent Theme:\([0-9][0-9]*\)\.\([0-9][0-9]*\).*$/\1 \2/p' | head -n1)
+            if [ -z "$upstream_ver" ] || [ -z "$head_ver" ] || [ "${upstream_ver% *}" != "${head_ver% *}" ]; then
+              echo "::error::Cannot compute next version (upstream='${upstream_ver}', fork='${head_ver}'). Resolve keepass.version manually."
+              git merge --abort
+              exit 1
+            fi
+            up_minor=${upstream_ver#* }
+            head_minor=${head_ver#* }
+            next_minor=$(( (up_minor > head_minor ? up_minor : head_minor) + 1 ))
+            next_ver="${upstream_ver% *}.${next_minor}"
+            datever=$(date -u +%Y.%m%d)
+            printf ":\nFluent Theme:%s\nFluent Theme Build:%s.%s\n:\n" "$next_ver" "$next_ver" "$datever" > keepass.version
+            git add keepass.version
+            echo "keepass.version -> ${next_ver} (build ${next_ver}.${datever})"
+            version_note="Bumped \`keepass.version\` to \`${next_ver}\` (build \`${next_ver}.${datever}\`)."
+          fi
+
+          git commit -m "$MERGE_MSG"
+          git push origin HEAD:refs/heads/main
+
+          {
+            echo "## Sync upstream"
+            echo ""
+            echo "Merged \`${UPSTREAM_REF}\` (\`${upstream_sha}\`) into \`main\` and pushed."
+            if [ -n "$version_note" ]; then
+              echo ""
+              echo "$version_note"
+              echo ""
+              echo "If this push used a PAT (\`SYNC_TOKEN\`), \`release.yml\` was triggered; otherwise run it manually from the Actions tab."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
