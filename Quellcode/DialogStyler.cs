@@ -1163,6 +1163,8 @@ namespace FluentTheme
 		private readonly DialogStyler m_owner;
 		private bool m_hot;
 		private bool m_down;
+		private bool m_applied;
+		private bool m_shield;
 
 		public ButtonSkin(ButtonBase b, DialogStyler owner)
 		{
@@ -1176,6 +1178,7 @@ namespace FluentTheme
 			b.GotFocus += delegate { m_b.Invalidate(); };
 			b.LostFocus += delegate { m_b.Invalidate(); };
 			b.EnabledChanged += delegate { m_b.Invalidate(); };
+			b.HandleCreated += OnHandleCreated;
 			CheckBox cb = (b as CheckBox);
 			if(cb != null) cb.CheckedChanged += delegate { m_b.Invalidate(); };
 			RadioButton rb = (b as RadioButton);
@@ -1190,10 +1193,49 @@ namespace FluentTheme
 			return ((rb != null) && rb.Checked);
 		}
 
+		/// <summary>KeePass stellt Knöpfe mit Administrator-Schild auf FlatStyle.System um (UIUtil.SetShield,
+		/// auch durch Plugins); dabei legt Windows Forms sie neu an. Windows zeichnet sie dann selbst, im
+		/// dunklen Design weiß. Deshalb zurückstellen und den Schild selbst zeichnen.</summary>
+		private void OnHandleCreated(object sender, EventArgs e)
+		{
+			if(!m_applied || (m_owner.Palette == null) || (m_b.FlatStyle != FlatStyle.System) ||
+				(m_b.GetType() != typeof(Button))) return; // nicht SplitButtonEx (Knopf mit Pfeil)
+			try { m_b.BeginInvoke(new MethodInvoker(AdoptShield)); }
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		private void AdoptShield()
+		{
+			try
+			{
+				if(m_b.IsDisposed || (m_owner.Palette == null) || (m_b.FlatStyle != FlatStyle.System)) return;
+				m_shield = true;
+				Apply();
+
+				// Platz für Schild und Text: nach links verbreitern, soweit dort frei ist
+				if((m_b.Parent == null) || m_b.AutoSize || (m_b.Dock != DockStyle.None)) return;
+				float s = m_owner.Scale;
+				int need = TextRenderer.MeasureText(m_b.Text, m_b.Font, Size.Empty, TextFormatFlags.SingleLine |
+					TextFormatFlags.HidePrefix).Width + (int)Math.Round((16 + 6 + 2 * 7) * s);
+				int d = need - m_b.Width;
+				if(d <= 0) return;
+				int limit = (int)Math.Round(6 * s);
+				foreach(Control c in m_b.Parent.Controls)
+				{
+					if((c == m_b) || !c.Visible || (c.Bottom <= m_b.Top) || (c.Top >= m_b.Bottom)) continue;
+					if(c.Left < m_b.Left) limit = Math.Max(limit, c.Right + (int)Math.Round(6 * s));
+				}
+				d = Math.Min(d, m_b.Left - limit);
+				if(d > 0) m_b.SetBounds(m_b.Left - d, m_b.Top, m_b.Width + d, m_b.Height);
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
 		public void Apply()
 		{
 			Palette p = m_owner.Palette;
 			if(p == null) return;
+			m_applied = true;
 			m_b.FlatStyle = FlatStyle.Flat;
 			m_b.FlatAppearance.BorderSize = 0;
 			m_b.UseVisualStyleBackColor = false;
@@ -1254,7 +1296,26 @@ namespace FluentTheme
 				Rectangle content = Rectangle.Inflate(rc, -(int)Math.Round(6 * s), -2);
 				Image img = m_b.Image;
 				string txt = m_b.Text;
-				if(img != null)
+				if(m_shield && (img == null))
+				{
+					int iw = (int)Math.Round(16 * s), gap = (int)Math.Round(6 * s);
+					int tw = TextRenderer.MeasureText(g, txt, m_b.Font, Size.Empty, TextFormatFlags.SingleLine |
+						TextFormatFlags.NoPadding | TextFormatFlags.HidePrefix).Width;
+					if(iw + gap + tw > content.Width)
+					{
+						content = Rectangle.Inflate(rc, -(int)Math.Round(3 * s), -2);
+						gap = (int)Math.Round(3 * s);
+					}
+					int ix = content.Left + Math.Max(0, (content.Width - iw - gap - tw) / 2);
+					using(Icon ic = new Icon(SystemIcons.Shield, iw, iw))
+					{
+						g.DrawIcon(ic, new Rectangle(ix, content.Top + (content.Height - iw) / 2, iw, iw));
+					}
+					Rectangle tr = Rectangle.FromLTRB(ix + iw + gap, content.Top, content.Right, content.Bottom);
+					TextRenderer.DrawText(g, txt, m_b.Font, tr, text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+						TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.HidePrefix);
+				}
+				else if(img != null)
 				{
 					int iw = img.Width, ih = img.Height;
 					int tw = (string.IsNullOrEmpty(txt) ? 0 : TextRenderer.MeasureText(g, txt, m_b.Font).Width);

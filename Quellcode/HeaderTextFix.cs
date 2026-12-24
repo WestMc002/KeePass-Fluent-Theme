@@ -14,8 +14,10 @@ namespace FluentTheme
 	/// <summary>Listen in Dialogen im dunklen Design: Windows schreibt Spaltenköpfe schwarz und
 	/// Gruppenüberschriften dunkelblau; ob der Spaltenkopf dabei dunkel oder weiß hinterlegt ist, hängt
 	/// von der Windows-Version ab. Deshalb werden Spaltenköpfe (Grund, Schrift, Trennstrich,
-	/// Sortierpfeil) und Gruppenüberschriften hier vollständig selbst gezeichnet. Im hellen Design und
-	/// bei Listen, die sich selbst zeichnen (OwnerDraw), bleibt alles bei Windows.</summary>
+	/// Sortierpfeil) und Gruppenüberschriften hier vollständig selbst gezeichnet. Im hellen Design
+	/// bleibt alles bei Windows. Listen mit OwnerDraw überlassen das Zeichnen oft doch Windows
+	/// (DrawDefault, z. B. die Update-Prüfung mit EarlyUpdateCheck): Dort wird nur übernommen, was die
+	/// Liste nicht selbst zeichnet.</summary>
 	internal sealed class HeaderTextFix : NativeWindow
 	{
 		private const int WM_NOTIFY = 0x004E;
@@ -25,6 +27,8 @@ namespace FluentTheme
 		private const int CDDS_POSTPAINT = 0x00000002;
 		private const int CDDS_ITEMPREPAINT = 0x00010001;
 		private const int CDRF_DODEFAULT = 0x00000000;
+		private const int CDDS_SUBITEM = 0x00020000;
+		private const int CDRF_NEWFONT = 0x00000002;
 		private const int CDRF_SKIPDEFAULT = 0x00000004;
 		private const int CDRF_NOTIFYPOSTPAINT = 0x00000010;
 		private const int CDRF_NOTIFYITEMDRAW = 0x00000020;
@@ -82,6 +86,7 @@ namespace FluentTheme
 
 		private readonly ListView m_lv;
 		private bool m_on;
+		private bool m_ownHeader;
 		private Color m_text = Color.White;
 		private Color m_sub = Color.Silver;
 		private Color m_back = Color.Black;
@@ -136,15 +141,62 @@ namespace FluentTheme
 			{
 				try
 				{
-					if(!m_lv.OwnerDraw)
+					if((m.Msg == WM_REFLECT_NOTIFY) && GroupHeader(ref m)) return;
+					if(m_lv.OwnerDraw)
 					{
-						if((m.Msg == WM_NOTIFY) && HeaderText(ref m)) return;
-						if((m.Msg == WM_REFLECT_NOTIFY) && GroupHeader(ref m)) return;
+						if(OwnerDrawn(ref m)) return;
 					}
+					else if((m.Msg == WM_NOTIFY) && HeaderText(ref m)) return;
 				}
 				catch(Exception ex) { FluentThemeExt.Report(ex); }
 			}
 			base.WndProc(ref m);
+		}
+
+		/// <summary>Liste mit OwnerDraw: zuerst die Liste selbst fragen; überlässt sie das Zeichnen
+		/// Windows, Spaltenkopf bzw. Schriftfarbe wie bei den anderen Listen.</summary>
+		private bool OwnerDrawn(ref Message m)
+		{
+			NMHDR nh = (NMHDR)Marshal.PtrToStructure(m.LParam, typeof(NMHDR));
+			if(nh.code != NM_CUSTOMDRAW) return false;
+
+			if(m.Msg == WM_NOTIFY)
+			{
+				if((nh.hwndFrom == IntPtr.Zero) || (nh.hwndFrom != NativeMethods.GetListHeader(m_lv))) return false;
+				NMCUSTOMDRAW cd = (NMCUSTOMDRAW)Marshal.PtrToStructure(m.LParam, typeof(NMCUSTOMDRAW));
+				base.WndProc(ref m);
+				if(cd.dwDrawStage == CDDS_PREPAINT)
+				{
+					m_ownHeader = false;
+					m.Result = new IntPtr(m.Result.ToInt64() | CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT);
+				}
+				else if(cd.dwDrawStage == CDDS_ITEMPREPAINT)
+				{
+					if((m.Result.ToInt64() & CDRF_SKIPDEFAULT) != 0) m_ownHeader = true;
+					else HeaderText(ref m);
+				}
+				else if((cd.dwDrawStage == CDDS_POSTPAINT) && !m_ownHeader) HeaderText(ref m);
+				return true;
+			}
+
+			// Einträge: Beim Überfahren zeichnet Windows die erste Spalte neu, ohne dass Windows Forms die
+			// Schriftfarbe setzt – sie wäre schwarz auf dunklem Grund
+			base.WndProc(ref m);
+			NMLVCUSTOMDRAW lc = (NMLVCUSTOMDRAW)Marshal.PtrToStructure(m.LParam, typeof(NMLVCUSTOMDRAW));
+			int stage = lc.nmcd.dwDrawStage;
+			if(((stage == CDDS_ITEMPREPAINT) || (stage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM))) &&
+				(lc.dwItemType != LVCDI_GROUP) && ((m.Result.ToInt64() & CDRF_SKIPDEFAULT) == 0))
+			{
+				// Farben, die die Liste selbst gesetzt hat, bleiben, solange sie lesbar sind
+				bool unset = ((lc.clrText & unchecked((int)0xFF000000)) != 0); // CLR_DEFAULT, CLR_NONE
+				if(unset || (Palette.Contrast(m_back, ColorTranslator.FromWin32(lc.clrText & 0xFFFFFF)) < 2.5))
+				{
+					lc.clrText = ColorTranslator.ToWin32(m_text);
+					Marshal.StructureToPtr(lc, m.LParam, false);
+					m.Result = new IntPtr(m.Result.ToInt64() | CDRF_NEWFONT);
+				}
+			}
+			return true;
 		}
 
 		/// <summary>Spaltenkopf vollständig selbst zeichnen: Grund, Schrift, Trennstrich und Sortierpfeil.
