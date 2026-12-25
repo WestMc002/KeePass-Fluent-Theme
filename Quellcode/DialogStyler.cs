@@ -576,6 +576,7 @@ namespace FluentTheme
 							tp.Resize += delegate { page.Invalidate(); };
 							tp.Disposed += delegate { m_cardPages.Remove(page); };
 						}
+						HookNestedPage(tc, tp);
 					}
 					TabStripPainter painter;
 					if(!m_tabs.TryGetValue(tc, out painter))
@@ -615,6 +616,7 @@ namespace FluentTheme
 						tc.Disposed += delegate { m_fitTabs.Remove(t2); };
 					}
 					painter.Underline = true;
+					InsetNestedTabs(tc);
 					if(m_shiftedTabs.Add(tc))
 					{
 						TabControl t4 = tc;
@@ -636,6 +638,7 @@ namespace FluentTheme
 				{
 					c.ForeColor = p.Text;
 					if(c.BackColor != Color.Transparent) c.BackColor = c.Parent.BackColor;
+					if(c is GroupBox) HookGroupBox((GroupBox)c);
 					if((c is CheckBox) || (c is RadioButton)) ThemeNative(c, "DarkMode_Explorer", "Explorer");
 				}
 				else if((c is Panel) || (c is TableLayoutPanel) || (c is FlowLayoutPanel) ||
@@ -652,7 +655,7 @@ namespace FluentTheme
 			}
 			catch(Exception ex) { FluentThemeExt.Report(ex); }
 
-			if((c.Controls.Count > 0) && !(c is NumericUpDown) && !(c is DataGridView) && !(c is UserControl && c.GetType().Namespace == "System.Windows.Forms"))
+			if((c.Controls.Count > 0) && !(c is NumericUpDown) && !(c is DataGridView) && !(c is UserControl && (c.GetType() != typeof(UserControl)) && c.GetType().Namespace == "System.Windows.Forms"))
 			{
 				foreach(Control child in c.Controls) ApplyControl(child, f);
 			}
@@ -780,6 +783,7 @@ namespace FluentTheme
 								tp.Resize += delegate { tp.Invalidate(); };
 								tp.Disposed += delegate { m_cardPages.Remove(tp); };
 							}
+							HookNestedPage(tc, tp);
 							foreach(Control child in tp.Controls) ApplyControl(child, f);
 							HookContainer(tp, f);
 							CenterPage(tc, tp);
@@ -817,6 +821,7 @@ namespace FluentTheme
 				int padY = Math.Max((int)Math.Round(8 * m_s), tc.Padding.Y);
 				int n = tc.TabCount;
 				int padX = maxPad;
+				bool iconsHidden = false;
 				if((n > 0) && tc.IsHandleCreated && (tc.ClientSize.Width > 0))
 				{
 					// Breite der Tabs ohne Innenabstand aus den aktuellen Tab-Rechtecken
@@ -831,10 +836,27 @@ namespace FluentTheme
 					// Platz für den Rand und die halbfette Schrift des aktiven Tabs
 					int avail = tc.ClientSize.Width - (int)Math.Round(16 * m_s);
 					if(text + 2 * maxPad * n > avail)
+					{
+						// Reicht selbst der kleinste Abstand nicht: Windows hält für die Symbole Platz frei,
+						// die hier ohnehin nicht gezeichnet werden. Symbole weglassen und neu messen.
+						TabStripPainter tsp;
+						if((text + 2 * minPad * n > avail) && (tc.ImageList != null) &&
+							m_tabs.TryGetValue(tc, out tsp) && !tsp.HideIcons)
+						{
+							tsp.HideIcons = true;
+							iconsHidden = true;
+							// Anderer Abstand: Windows Forms legt die Leiste neu an und ordnet die Tabs neu
+							tc.Padding = new Point((tc.Padding.X == minPad) ? (minPad + 1) : minPad,
+								Math.Max(padY, tc.Padding.Y));
+							total = 0;
+							for(int i = 0; i < n; ++i) total += tc.GetTabRect(i).Width;
+							text = total - 2 * tc.Padding.X * n;
+						}
 						padX = Math.Max(minPad, Math.Min(maxPad, (avail - text) / (2 * n)));
+					}
 				}
 				else if(n > 0) return; // ohne Maße nichts ändern
-				if(!allowGrow) padX = Math.Min(padX, tc.Padding.X);
+				if(!allowGrow && !iconsHidden) padX = Math.Min(padX, tc.Padding.X);
 				if((tc.Padding.X != padX) || (tc.Padding.Y < padY))
 				{
 					int before = (tc.IsHandleCreated ? tc.DisplayRectangle.Height : 0);
@@ -935,11 +957,87 @@ namespace FluentTheme
 			return false;
 		}
 
+		private readonly HashSet<TabPage> m_nestedPages = new HashSet<TabPage>();
+
+		/// <summary>Seiten von Registerkarten auf einer Registerkarte: Beschriftungen ausrichten,
+		/// sobald die Seite zu sehen ist (beim Öffnen des Dialogs ist sie noch verdeckt).</summary>
+		private void HookNestedPage(TabControl tc, TabPage tp)
+		{
+			if(!TabStripPainter.IsNested(tc) || !m_nestedPages.Add(tp)) return;
+			tp.VisibleChanged += delegate { if(tp.Visible) AlignLabels(tp); };
+			tp.Disposed += delegate { m_nestedPages.Remove(tp); };
+			if(tp.Visible) AlignLabels(tp);
+		}
+
+		/// <summary>Füllt ein TabControl die ganze Karte (Plugin-Optionen), würde es deren runde Ecken
+		/// und Rahmen verdecken – deshalb etwas Rand lassen.</summary>
+		private void InsetNestedTabs(TabControl tc)
+		{
+			TabPage host = (tc.Parent as TabPage);
+			if((host == null) || (tc.Dock != DockStyle.Fill) || TabStripPainter.IsNested(host.Parent)) return;
+			int d = (int)Math.Round(5 * m_s);
+			Padding pd = host.Padding;
+			if(Math.Min(Math.Min(pd.Left, pd.Top), Math.Min(pd.Right, pd.Bottom)) >= d) return;
+			host.Padding = new Padding(Math.Max(pd.Left, d), Math.Max(pd.Top, d), Math.Max(pd.Right, d), Math.Max(pd.Bottom, d));
+			host.Invalidate();
+		}
+
+		private readonly HashSet<GroupBox> m_groups = new HashSet<GroupBox>();
+
+		/// <summary>Gruppenrahmen mit runden Ecken in der Rahmenfarbe des Designs.</summary>
+		private void HookGroupBox(GroupBox gb)
+		{
+			if(m_groups.Add(gb))
+			{
+				gb.Paint += OnGroupPaint;
+				gb.Disposed += delegate { m_groups.Remove(gb); };
+				PropertyInfo pi = typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
+				if(pi != null) pi.SetValue(gb, true, null);
+			}
+			gb.Invalidate();
+		}
+
+		private void OnGroupPaint(object sender, PaintEventArgs e)
+		{
+			GroupBox gb = (sender as GroupBox);
+			Palette p = m_p;
+			if((gb == null) || (p == null) || (gb.RightToLeft == RightToLeft.Yes)) return;
+			try
+			{
+				Color bg = gb.BackColor;
+				if((bg.A < 255) && (gb.Parent != null)) bg = gb.Parent.BackColor;
+				if(bg.A < 255) return;
+				Graphics g = e.Graphics;
+				using(SolidBrush b = new SolidBrush(bg)) { g.FillRectangle(b, gb.ClientRectangle); }
+
+				int top = gb.Font.Height / 2;
+				Rectangle r = Rectangle.FromLTRB(0, top, gb.ClientSize.Width, gb.ClientSize.Height);
+				if((r.Width < 4) || (r.Height < 4)) return;
+				// Gruppe ohne Inhalt (EarlyUpdateCheck blendet ihn je nach KeePass-Version aus): nur die
+				// Überschrift, sonst bliebe ein leerer, flacher Rahmen
+				if(r.Height >= 2 * gb.Font.Height) Gfx.Stroke(g, r, (int)Math.Round(6 * m_s), p.Border);
+
+				string text = gb.Text;
+				if((text == null) || (text.Trim().Length == 0)) return;
+				const TextFormatFlags tf = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
+					TextFormatFlags.HidePrefix;
+				int x = (int)Math.Round(10 * m_s), gap = (int)Math.Round(3 * m_s);
+				int w = Math.Min(TextRenderer.MeasureText(g, text, gb.Font, new Size(int.MaxValue, int.MaxValue), tf).Width,
+					r.Width - 2 * x);
+				if(w <= 0) return;
+				Rectangle tr = new Rectangle(x, 0, w, gb.Font.Height);
+				using(SolidBrush b = new SolidBrush(bg)) { g.FillRectangle(b, Rectangle.Inflate(tr, gap, 0)); }
+				TextRenderer.DrawText(g, text, gb.Font, tr, gb.Enabled ? p.Text : p.Sub, bg, tf);
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
 		private void OnCardPaint(object sender, PaintEventArgs e)
 		{
 			TabPage tp = (sender as TabPage);
 			Palette p = m_p;
 			if((tp == null) || (p == null)) return;
+			if(TabStripPainter.IsNested(tp.Parent)) return; // liegt schon auf einer Karte
 			try
 			{
 				Rectangle full = tp.ClientRectangle;
@@ -1065,6 +1163,8 @@ namespace FluentTheme
 		private readonly DialogStyler m_owner;
 		private bool m_hot;
 		private bool m_down;
+		private bool m_applied;
+		private bool m_shield;
 
 		public ButtonSkin(ButtonBase b, DialogStyler owner)
 		{
@@ -1078,6 +1178,7 @@ namespace FluentTheme
 			b.GotFocus += delegate { m_b.Invalidate(); };
 			b.LostFocus += delegate { m_b.Invalidate(); };
 			b.EnabledChanged += delegate { m_b.Invalidate(); };
+			b.HandleCreated += OnHandleCreated;
 			CheckBox cb = (b as CheckBox);
 			if(cb != null) cb.CheckedChanged += delegate { m_b.Invalidate(); };
 			RadioButton rb = (b as RadioButton);
@@ -1092,10 +1193,49 @@ namespace FluentTheme
 			return ((rb != null) && rb.Checked);
 		}
 
+		/// <summary>KeePass stellt Knöpfe mit Administrator-Schild auf FlatStyle.System um (UIUtil.SetShield,
+		/// auch durch Plugins); dabei legt Windows Forms sie neu an. Windows zeichnet sie dann selbst, im
+		/// dunklen Design weiß. Deshalb zurückstellen und den Schild selbst zeichnen.</summary>
+		private void OnHandleCreated(object sender, EventArgs e)
+		{
+			if(!m_applied || (m_owner.Palette == null) || (m_b.FlatStyle != FlatStyle.System) ||
+				(m_b.GetType() != typeof(Button))) return; // nicht SplitButtonEx (Knopf mit Pfeil)
+			try { m_b.BeginInvoke(new MethodInvoker(AdoptShield)); }
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
+		private void AdoptShield()
+		{
+			try
+			{
+				if(m_b.IsDisposed || (m_owner.Palette == null) || (m_b.FlatStyle != FlatStyle.System)) return;
+				m_shield = true;
+				Apply();
+
+				// Platz für Schild und Text: nach links verbreitern, soweit dort frei ist
+				if((m_b.Parent == null) || m_b.AutoSize || (m_b.Dock != DockStyle.None)) return;
+				float s = m_owner.Scale;
+				int need = TextRenderer.MeasureText(m_b.Text, m_b.Font, Size.Empty, TextFormatFlags.SingleLine |
+					TextFormatFlags.HidePrefix).Width + (int)Math.Round((16 + 6 + 2 * 7) * s);
+				int d = need - m_b.Width;
+				if(d <= 0) return;
+				int limit = (int)Math.Round(6 * s);
+				foreach(Control c in m_b.Parent.Controls)
+				{
+					if((c == m_b) || !c.Visible || (c.Bottom <= m_b.Top) || (c.Top >= m_b.Bottom)) continue;
+					if(c.Left < m_b.Left) limit = Math.Max(limit, c.Right + (int)Math.Round(6 * s));
+				}
+				d = Math.Min(d, m_b.Left - limit);
+				if(d > 0) m_b.SetBounds(m_b.Left - d, m_b.Top, m_b.Width + d, m_b.Height);
+			}
+			catch(Exception ex) { FluentThemeExt.Report(ex); }
+		}
+
 		public void Apply()
 		{
 			Palette p = m_owner.Palette;
 			if(p == null) return;
+			m_applied = true;
 			m_b.FlatStyle = FlatStyle.Flat;
 			m_b.FlatAppearance.BorderSize = 0;
 			m_b.UseVisualStyleBackColor = false;
@@ -1156,7 +1296,26 @@ namespace FluentTheme
 				Rectangle content = Rectangle.Inflate(rc, -(int)Math.Round(6 * s), -2);
 				Image img = m_b.Image;
 				string txt = m_b.Text;
-				if(img != null)
+				if(m_shield && (img == null))
+				{
+					int iw = (int)Math.Round(16 * s), gap = (int)Math.Round(6 * s);
+					int tw = TextRenderer.MeasureText(g, txt, m_b.Font, Size.Empty, TextFormatFlags.SingleLine |
+						TextFormatFlags.NoPadding | TextFormatFlags.HidePrefix).Width;
+					if(iw + gap + tw > content.Width)
+					{
+						content = Rectangle.Inflate(rc, -(int)Math.Round(3 * s), -2);
+						gap = (int)Math.Round(3 * s);
+					}
+					int ix = content.Left + Math.Max(0, (content.Width - iw - gap - tw) / 2);
+					using(Icon ic = new Icon(SystemIcons.Shield, iw, iw))
+					{
+						g.DrawIcon(ic, new Rectangle(ix, content.Top + (content.Height - iw) / 2, iw, iw));
+					}
+					Rectangle tr = Rectangle.FromLTRB(ix + iw + gap, content.Top, content.Right, content.Bottom);
+					TextRenderer.DrawText(g, txt, m_b.Font, tr, text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+						TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.HidePrefix);
+				}
+				else if(img != null)
 				{
 					int iw = img.Width, ih = img.Height;
 					int tw = (string.IsNullOrEmpty(txt) ? 0 : TextRenderer.MeasureText(g, txt, m_b.Font).Width);

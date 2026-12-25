@@ -16,8 +16,8 @@ namespace FluentTheme
 {
 	/// <summary>Zeitbasierte Einmalcodes (TOTP, RFC 6238) für die Detailansicht.
 	/// Liest die Felder, die KeePass selbst anlegt (TimeOtp-Secret-Base32 usw.), ein Feld
-	/// „otp“ im Format von KeePassXC (otpauth://…) oder KeeOtp (key=…&amp;step=…) sowie
-	/// die Felder „TOTP Seed“ und „TOTP Settings“ von KeeTrayTOTP.</summary>
+	/// „otp“ im Format von KeePassXC (otpauth://…) oder KeeOtp (key=…&amp;step=…) sowie die
+	/// Felder „TOTP Seed“ und „TOTP Settings“ von KeeTrayTOTP (beigesteuert von brokenpoems, PR #15).</summary>
 	internal sealed class Totp
 	{
 		// Der Schlüssel liegt nur verschlüsselt im Speicher (wie die Felder in KeePass) und wird
@@ -81,11 +81,12 @@ namespace FluentTheme
 			try
 			{
 				Totp t = FromKeePass(pe);
-				if(t == null) t = FromOtpField(pe);
-				if(t == null) t = FromKeeTrayTotp(pe);
+				// Auch weitersuchen, wenn ein Feld da ist, sein Schlüssel sich aber nicht lesen lässt
+				if((t == null) || !t.HasKey) t = FromOtpField(pe);
+				if((t == null) || !t.HasKey) t = FromKeeTrayTotp(pe);
 				if((t == null) || !t.HasKey) return null;
-				if(!t.Steam && ((t.Digits < 6) || (t.Digits > 10))) t.Digits = 6;
 				if(t.Steam) t.Digits = 5;
+				else if((t.Digits < 6) || (t.Digits > 10)) t.Digits = 6;
 				if((t.Period < 1) || (t.Period > 3600)) t.Period = 30;
 				return t;
 			}
@@ -183,7 +184,9 @@ namespace FluentTheme
 				else if((c = ReadSecret(pe, "TimeOtp-Secret-Base64")) != null)
 				{
 					TrimRange(c, out a, out b);
-					t.Key = Convert.FromBase64CharArray(c, a, b - a);
+					// Ungültiges Base64: kein Schlüssel, die nächste Quelle wird geprüft
+					try { t.Key = Convert.FromBase64CharArray(c, a, b - a); }
+					catch(FormatException) { t.Key = null; }
 					t.SourceFields.Add("TimeOtp-Secret-Base64");
 				}
 				else return null;
@@ -201,6 +204,8 @@ namespace FluentTheme
 			}
 			return t;
 		}
+
+		private const string SteamAlphabet = "23456789BCDFGHJKMNPQRTVWXY";
 
 		/// <summary>Feld ohne Rücksicht auf Groß-/Kleinschreibung suchen. actualName enthält den
 		/// tatsächlichen Namen, damit das Feld unter „Weitere Felder“ ausgeblendet werden kann.</summary>
@@ -376,14 +381,11 @@ namespace FluentTheme
 			long bin = ((hash[off] & 0x7F) << 24) | (hash[off + 1] << 16) | (hash[off + 2] << 8) | hash[off + 3];
 			if(Steam)
 			{
-				// Steam Guard: fünf Zeichen aus dem Steam-Alphabet (kein Zifferncode)
-				const string alphabet = "23456789BCDFGHJKMNPQRTVWXY";
 				char[] sc = new char[5];
-				long v2 = bin;
 				for(int i = 0; i < sc.Length; ++i)
 				{
-					sc[i] = alphabet[(int)(v2 % alphabet.Length)];
-					v2 /= alphabet.Length;
+					sc[i] = SteamAlphabet[(int)(bin % SteamAlphabet.Length)];
+					bin /= SteamAlphabet.Length;
 				}
 				return new string(sc);
 			}

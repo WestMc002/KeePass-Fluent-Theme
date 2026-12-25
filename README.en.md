@@ -17,7 +17,7 @@ Author: Günther Schoder · [www.westmc002.de](https://www.westmc002.de)
 
 Modern Windows 11 look for [KeePass 2.x](https://keepass.info/) – light/dark mode, Windows accent color, entry details as cards, display of TOTP one-time codes and expiry hints. The familiar KeePass layout stays: group tree on the left, entry list on the right, entry details below.
 
-The plugin speaks **German, English and Chinese**: automatically like KeePass, or set permanently under **Tools › Fluent Design › Language**. More languages are added when someone contributes a translation – offers are welcome as an [issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
+The plugin speaks **German, English, Brazilian Portuguese and Simplified Chinese**: automatically like KeePass, or set permanently under **Tools › Fluent Design › Language**. More languages are added when someone contributes a translation – offers are welcome as an [issue](https://github.com/WestMc002/KeePass-Fluent-Theme/issues).
 
 ## Features
 
@@ -102,6 +102,11 @@ The screenshots show the German interface with a demo database.
 | `Erstellen.bat` | build script |
 | `Liesmich.txt` / `ReadMe.txt` | manual (German / English) |
 | `keepass.version` | version file for the KeePass update check |
+
+## Thanks
+
+- Wanderlei Hüttel – Brazilian Portuguese translation ([issue #14](https://github.com/WestMc002/KeePass-Fluent-Theme/issues/14))
+- brokenpoems – Chinese translation and support for KeeTrayTOTP and Steam Guard ([PR #15](https://github.com/WestMc002/KeePass-Fluent-Theme/pull/15))
 
 ## License
 

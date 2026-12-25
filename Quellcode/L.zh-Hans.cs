@@ -177,6 +177,7 @@ namespace FluentTheme
 				{ "Info über {0}", "关于 {0}" },
 				{ "Version {0}", "版本 {0}" },
 				{ "Entwickler", "开发者" },
+				{ "Übersetzung", "翻译" },
 				{ "Farbschema", "配色方案" },
 				{ "Plugin", "插件" },
 				{ "Webseite", "网站" },

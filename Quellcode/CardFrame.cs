@@ -146,7 +146,7 @@ namespace FluentTheme
 						TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
 					int subTop = baseline - Ascent(g, fs);
 					Rectangle rs = new Rectangle(head.Left + tw + D(14), subTop,
-						Math.Max(0, head.Right - head.Left - tw - D(14)), fs.Height);
+						Math.Max(0, head.Right - head.Left - tw - D(14)), head.Bottom - subTop); // bis unten: fs.Height schneidet Unterlängen ab
 					TextRenderer.DrawText(g, m_sub, fs, rs, m_p.Sub, tf);
 				}
 			}

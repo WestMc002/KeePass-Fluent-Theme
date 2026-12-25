@@ -411,7 +411,7 @@ namespace FluentTheme
 						if(!btn.IsEmpty)
 						{
 							float s = g.DpiX / 96f;
-							Rectangle rb = Rectangle.FromLTRB(Math.Max(bx, btn.Left), by, w - bx, h - by - 1);
+							Rectangle rb = Rectangle.FromLTRB(Math.Max(bx, btn.Left), by, w - bx, h - by);
 							using(SolidBrush b = new SolidBrush(fill)) { g.FillRectangle(b, rb); }
 							blit.Union(rb);
 
@@ -419,7 +419,7 @@ namespace FluentTheme
 							// der Eingabe (Fokus) bleibt Windows' Darstellung mit markiertem Teil.
 							if(!focus)
 							{
-								Rectangle rt = Rectangle.FromLTRB(bx, by, rb.Left, h - by - 1);
+								Rectangle rt = Rectangle.FromLTRB(bx, by, rb.Left, h - by);
 								using(SolidBrush b = new SolidBrush(fill)) { g.FillRectangle(b, rt); }
 								blit.Union(rt);
 								rt = Rectangle.FromLTRB(rt.Left + (int)Math.Round(4 * s), rt.Top, rt.Right, rt.Bottom);

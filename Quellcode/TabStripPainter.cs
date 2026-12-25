@@ -50,6 +50,30 @@ namespace FluentTheme
 		[DllImport("user32.dll")]
 		private static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT lpPaint);
 
+		[DllImport("user32.dll")]
+		private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern IntPtr FindWindowEx(IntPtr hParent, IntPtr hAfter, string cls, string title);
+
+		[DllImport("user32.dll")]
+		private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hAfter, int x, int y, int cx, int cy, uint flags);
+
+		[DllImport("user32.dll")]
+		private static extern bool GetWindowRect(IntPtr hWnd, out RECT rc);
+
+		[DllImport("user32.dll")]
+		private static extern bool InvalidateRect(IntPtr hWnd, IntPtr rc, bool erase);
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct WINDOWPOS
+		{
+			public IntPtr hwnd;
+			public IntPtr hwndInsertAfter;
+			public int x, y, cx, cy;
+			public uint flags;
+		}
+
 		private readonly TabControl m_tc;
 		private Palette m_p;
 		private float m_s = 1f;
@@ -74,6 +98,45 @@ namespace FluentTheme
 		/// um diesen Wert tiefer; wer ihn setzt, macht die Registerkarten entsprechend höher.</summary>
 		public int ExtraTop;
 		private Control m_parent;
+
+		private bool m_hideIcons;
+		private TabScroller m_scroller;
+
+		/// <summary>Symbole der Tabs weglassen. Windows hält für sie Platz frei, auch wenn sie bei
+		/// vielen Tabs gar nicht gezeichnet werden; dadurch passten die Tabs nicht in die Breite.
+		/// TabControl.ImageList bleibt gesetzt, weil Plugins noch Symbole hinzufügen.</summary>
+		public bool HideIcons
+		{
+			get { return m_hideIcons; }
+			set
+			{
+				if(m_hideIcons == value) return;
+				m_hideIcons = value;
+				try
+				{
+					if(!m_tc.IsHandleCreated || m_tc.IsDisposed || m_tc.Disposing || (m_tc.ImageList == null)) return;
+					// Beim Ausblenden setzt WndProc die Symbolliste auf 0
+					SendMessage(m_tc.Handle, TCM_SETIMAGELIST, IntPtr.Zero, m_tc.ImageList.Handle);
+				}
+				catch(Exception ex) { FluentThemeExt.Report(ex); }
+			}
+		}
+
+		/// <summary>Liegen die Registerkarten auf einer Seite anderer Registerkarten (z. B. die
+		/// Optionen von EarlyUpdateCheck)? Dann stehen sie schon auf einer Karte.</summary>
+		internal static bool IsNested(Control tc)
+		{
+			for(Control c = ((tc != null) ? tc.Parent : null); c != null; c = c.Parent)
+				if(c is TabPage) return true;
+			return false;
+		}
+
+		/// <summary>Farbe hinter den Tabs: im Fenster die Fensterfarbe, auf einer Karte deren Farbe.</summary>
+		private Color Surface()
+		{
+			if(this.Underline && (m_tc.Parent != null) && IsNested(m_tc)) return m_tc.Parent.BackColor;
+			return m_p.Bg;
+		}
 
 		public TabStripPainter(TabControl tc)
 		{
@@ -159,6 +222,8 @@ namespace FluentTheme
 			if(m_parent != null) { m_parent.Paint -= OnParentPaint; m_parent.Invalidate(); m_parent = null; }
 			m_lineY = -1;
 			this.ExtraTop = 0;
+			if(m_scroller != null) { m_scroller.Detach(); m_scroller = null; }
+			this.HideIcons = false;
 			if(this.Handle != IntPtr.Zero) ReleaseHandle();
 			m_tc.Invalidate();
 		}
@@ -248,6 +313,7 @@ namespace FluentTheme
 				// Windows erklärt danach nur einen Teil der Leiste für ungültig; die Trennlinie liefe
 				// dann nur bis zum neuen Tab. Deshalb alles neu zeichnen.
 				int before = StripBottom();
+				if((m.Msg == TCM_SETIMAGELIST) && m_hideIcons) m.LParam = IntPtr.Zero;
 				base.WndProc(ref m);
 				try
 				{
@@ -301,7 +367,7 @@ namespace FluentTheme
 		{
 			try
 			{
-				if(m_tc.ImageList == null) return false;
+				if((m_tc.ImageList == null) || m_hideIcons) return false;
 				int iw = m_tc.ImageList.ImageSize.Width + D(IconGap);
 				for(int i = 0; i < m_tc.TabCount; ++i)
 				{
@@ -337,7 +403,7 @@ namespace FluentTheme
 				Rectangle tr = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom - D(9) - D(LineUp));
 				if(hot && !sel)
 					Gfx.Fill(g, Rectangle.FromLTRB(r.Left + D(2), r.Top + D(1), r.Right - D(2), r.Bottom - D(9) - D(LineUp)), D(4),
-						Palette.Blend(m_p.Bg, m_p.Text, m_p.Dark ? 0.08 : 0.05));
+						Palette.Blend(Surface(), m_p.Text, m_p.Dark ? 0.08 : 0.05));
 				string text = m_tc.TabPages[i].Text;
 				Font tfnt = (sel ? m_fontSel : m_font);
 				// Symbol eines Tabs (setzen manche Plugins): links vom Text, beides zusammen mittig
@@ -352,7 +418,20 @@ namespace FluentTheme
 					m_tc.ImageList.Draw(g, x, tr.Top + (tr.Height - isz.Height) / 2, img);
 					tr = Rectangle.FromLTRB(x + isz.Width + gap, tr.Top, Math.Max(x + isz.Width + gap, x + total), tr.Bottom);
 				}
-				TextRenderer.DrawText(g, text, tfnt, tr, sel ? m_p.Text : m_p.Sub, tf);
+				TextFormatFlags tft = tf;
+				if(img < 0)
+				{
+					// Windows bemisst die Tabs mit der normalen Schrift; die halbfette des aktiven Tabs ist
+					// breiter. Statt zu kürzen, den Innenabstand der Nachbarn etwas mitbenutzen.
+					int need = TextRenderer.MeasureText(g, text, tfnt, new Size(int.MaxValue, tr.Height),
+						TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + 2;
+					if(need > tr.Width - D(6))
+					{
+						tft |= TextFormatFlags.NoPadding;
+						if(need > tr.Width) tr.Inflate(Math.Min((need - tr.Width + 1) / 2, Math.Max(D(3), m_tc.Padding.X)), 0);
+					}
+				}
+				TextRenderer.DrawText(g, text, tfnt, tr, sel ? m_p.Text : m_p.Sub, tft);
 
 				if(sel)
 				{
@@ -375,6 +454,165 @@ namespace FluentTheme
 			}
 		}
 
+		/// <summary>Passen die Tabs trotz allem nicht in die Breite, legt Windows zwei Pfeile an –
+		/// auch sie im Fluent-Stil.</summary>
+		private void AttachScroller()
+		{
+			IntPtr h = FindWindowEx(m_tc.Handle, IntPtr.Zero, "msctls_updown32", null);
+			if(h == IntPtr.Zero) return;
+			if(m_scroller == null) m_scroller = new TabScroller(this);
+			m_scroller.Attach(h);
+		}
+
+		/// <summary>Die beiden Pfeile zum Blättern in der Tab-Leiste: auf Höhe der Beschriftungen,
+		/// in der Farbe der Leiste, ohne Kästen.</summary>
+		private sealed class TabScroller : NativeWindow
+		{
+			private const int WM_WINDOWPOSCHANGING = 0x0046;
+			private const int WM_MOUSEMOVE = 0x0200;
+			private const int WM_LBUTTONDOWN = 0x0201;
+			private const int WM_LBUTTONUP = 0x0202;
+			private const int WM_LBUTTONDBLCLK = 0x0203;
+			private const int WM_MOUSELEAVE = 0x02A3;
+			private const int UDM_GETRANGE32 = 0x0470;
+			private const int UDM_GETPOS32 = 0x0472;
+			private const uint SWP_NOSIZE = 0x0001;
+			private const uint SWP_NOMOVE = 0x0002;
+			private const uint SWP_NOZORDER = 0x0004;
+			private const uint SWP_NOACTIVATE = 0x0010;
+
+			private readonly TabStripPainter m_o;
+			private int m_hot = -1;
+
+			public TabScroller(TabStripPainter owner)
+			{
+				m_o = owner;
+			}
+
+			public void Attach(IntPtr h)
+			{
+				if(this.Handle == h) return;
+				if(this.Handle != IntPtr.Zero) ReleaseHandle();
+				AssignHandle(h);
+				RECT rc;
+				if(!GetWindowRect(h, out rc)) return;
+				Point p = m_o.m_tc.PointToClient(new Point(rc.Left, rc.Top));
+				// Höhe setzt WM_WINDOWPOSCHANGING
+				SetWindowPos(h, IntPtr.Zero, p.X, p.Y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+				InvalidateRect(h, IntPtr.Zero, true);
+			}
+
+			public void Detach()
+			{
+				if(this.Handle == IntPtr.Zero) return;
+				IntPtr h = this.Handle;
+				ReleaseHandle();
+				InvalidateRect(h, IntPtr.Zero, true);
+			}
+
+			private Size GetSize()
+			{
+				RECT rc;
+				if(!GetWindowRect(this.Handle, out rc)) return Size.Empty;
+				return new Size(rc.Right - rc.Left, rc.Bottom - rc.Top);
+			}
+
+			private void SetHot(int hot)
+			{
+				if(hot == m_hot) return;
+				m_hot = hot;
+				InvalidateRect(this.Handle, IntPtr.Zero, false);
+			}
+
+			protected override void WndProc(ref Message m)
+			{
+				if(!m_o.m_active || (m_o.m_p == null)) { base.WndProc(ref m); return; }
+				if(m.Msg == WM_ERASEBKGND)
+				{
+					m.Result = new IntPtr(1);
+					return;
+				}
+				if(m.Msg == WM_PAINT)
+				{
+					PAINTSTRUCT ps;
+					IntPtr hdc = BeginPaint(m.HWnd, out ps);
+					try { Paint(hdc); }
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+					finally { EndPaint(m.HWnd, ref ps); }
+					m.Result = IntPtr.Zero;
+					return;
+				}
+				if(m.Msg == WM_WINDOWPOSCHANGING)
+				{
+					try
+					{
+						WINDOWPOS wp = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
+						if(((wp.flags & SWP_NOMOVE) == 0) && (m_o.m_tc.TabCount > 0))
+						{
+							int cy = (((wp.flags & SWP_NOSIZE) == 0) ? wp.cy : GetSize().Height);
+							Rectangle r = m_o.m_tc.GetTabRect(Math.Max(0, m_o.m_tc.SelectedIndex));
+							int h = r.Height - m_o.D(9) - m_o.D(LineUp); // Bereich der Beschriftung
+							wp.y = Math.Max(0, r.Top + (h - cy) / 2);
+							Marshal.StructureToPtr(wp, m.LParam, false);
+						}
+					}
+					catch(Exception ex) { FluentThemeExt.Report(ex); }
+				}
+				base.WndProc(ref m);
+				if(m.Msg == WM_MOUSEMOVE)
+				{
+					int x = (short)(m.LParam.ToInt64() & 0xFFFF);
+					SetHot((x < GetSize().Width / 2) ? 0 : 1);
+				}
+				else if(m.Msg == WM_MOUSELEAVE) SetHot(-1);
+				else if((m.Msg == WM_LBUTTONDOWN) || (m.Msg == WM_LBUTTONUP) || (m.Msg == WM_LBUTTONDBLCLK))
+					InvalidateRect(this.Handle, IntPtr.Zero, false);
+			}
+
+			private void Paint(IntPtr hdc)
+			{
+				Size sz = GetSize();
+				if((sz.Width <= 0) || (sz.Height <= 0)) return;
+				Palette p = m_o.m_p;
+				Color bg = m_o.Surface();
+				int pos = SendMessage(this.Handle, UDM_GETPOS32, IntPtr.Zero, IntPtr.Zero).ToInt32();
+				int max = int.MaxValue;
+				IntPtr mem = Marshal.AllocHGlobal(4);
+				try
+				{
+					Marshal.WriteInt32(mem, int.MaxValue);
+					SendMessage(this.Handle, UDM_GETRANGE32, IntPtr.Zero, mem);
+					max = Marshal.ReadInt32(mem);
+				}
+				finally { Marshal.FreeHGlobal(mem); }
+
+				using(BufferedGraphics buf = BufferedGraphicsManager.Current.Allocate(hdc, new Rectangle(Point.Empty, sz)))
+				{
+					Graphics g = buf.Graphics;
+					g.Clear(bg);
+					for(int i = 0; i < 2; ++i)
+					{
+						int half = sz.Width / 2;
+						Rectangle r = new Rectangle(i * half, 0, half, sz.Height);
+						bool on = ((i == 0) ? (pos > 0) : (pos < max));
+						if(on && (i == m_hot))
+							Gfx.Fill(g, Rectangle.Inflate(r, -1, -1), m_o.D(4), Palette.Blend(bg, p.Text, p.Dark ? 0.08 : 0.05));
+						float cx = r.Left + r.Width / 2f, cy = r.Top + r.Height / 2f;
+						float a = 3f * m_o.m_s, dir = ((i == 0) ? 1f : -1f);
+						System.Drawing.Drawing2D.SmoothingMode sm = g.SmoothingMode;
+						g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+						using(Pen pen = new Pen(on ? p.Text : Palette.Blend(p.Sub, bg, 0.55), Math.Max(1f, 1.3f * m_o.m_s)))
+						{
+							g.DrawLines(pen, new PointF[] { new PointF(cx + dir * a / 2, cy - a),
+								new PointF(cx - dir * a / 2, cy), new PointF(cx + dir * a / 2, cy + a) });
+						}
+						g.SmoothingMode = sm;
+					}
+					buf.Render();
+				}
+			}
+		}
+
 		private void PaintAll(IntPtr hdc)
 		{
 			Rectangle cr = m_tc.ClientRectangle;
@@ -383,10 +621,11 @@ namespace FluentTheme
 			using(BufferedGraphics bg = BufferedGraphicsManager.Current.Allocate(hdc, cr))
 			{
 				Graphics g = bg.Graphics;
-				g.Clear(m_p.Bg);
+				g.Clear(Surface());
 
 				if(this.Underline)
 				{
+					AttachScroller();
 					PaintUnderline(g);
 					bg.Render();
 					return;

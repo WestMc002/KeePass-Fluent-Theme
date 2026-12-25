@@ -183,6 +183,7 @@ namespace FluentTheme
 				{ "Info über {0}", "About {0}" },
 				{ "Version {0}", "Version {0}" },
 				{ "Entwickler", "Developer" },
+				{ "Übersetzung", "Translation" },
 				{ "Farbschema", "Color scheme" },
 				{ "Plugin", "Plugin" },
 				{ "Webseite", "Website" },
