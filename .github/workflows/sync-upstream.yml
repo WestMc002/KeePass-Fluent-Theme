@@ -4,8 +4,7 @@ name: Sync upstream
 # - Clean merges, and merges whose only conflict is keepass.version, are committed and pushed.
 # - Any other conflict aborts the merge, writes a report to the job summary and fails the run.
 #   Never resolve with `-X theirs`: it would drop fork-only code (DetailsPanel, PLGX, TOTP, zh-Hans).
-# - release.yml only runs for pushes touching keepass.version when the push uses a PAT
-#   (secret SYNC_TOKEN); pushes made with github.token never trigger other workflows.
+# - release.yml runs on schedule and checks for new upstream releases (or via manual workflow_dispatch).
 
 on:
   workflow_dispatch:
@@ -126,6 +125,6 @@ jobs:
               echo ""
               echo "$version_note"
               echo ""
-              echo "If this push used a PAT (\`SYNC_TOKEN\`), \`release.yml\` was triggered; otherwise run it manually from the Actions tab."
+              echo "New releases will be automatically published by \`release.yml\` when upstream releases a new version, or you can run \`release.yml\` manually."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
