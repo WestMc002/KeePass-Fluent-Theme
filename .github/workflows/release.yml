@@ -16,11 +16,16 @@
 # als Pre-release markiert. keepass.version auf main bleibt unverändert, deshalb meldet KeePass
 # die Vorabversion niemandem als Update.
 
+# Reihenfolge: KeePass meldet ein Update, sobald keepass.version auf main steht. Deshalb eine neue
+# Version zuerst auf den Zweig "freigabe" schieben; ist das Release mit DLL und ZIP fertig, denselben
+# Stand auf main. Der Lauf auf main findet das Release dann schon vor.
+# Änderungen an dieser Datei vorher einzeln auf main (sonst darf das Actions-Token keinen Tag anlegen).
+
 name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, freigabe]
     paths:
       - keepass.version
       - '.github/workflows/release.yml'
