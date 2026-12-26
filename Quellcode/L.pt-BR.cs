@@ -65,7 +65,7 @@ namespace FluentTheme
 				{ "Ablaufende Einträge hervorheben", "Destacar registros a expirar" },
 				{ "Abgelaufene Einträge durchstreichen", "Riscar entradas expiradas" },
 				{ "Fensterrahmen der Dialoge wie im Hauptfenster", "Molduras de janelas de diálogo, assim como a da janela principal" },
-				{ "Nur abgelaufene", "Apenas vencidos" },
+				{ "Nur abgelaufene", "Apenas expirados" },
 				{ "Bis {0} Tage vorher", "Até {0} dias antes" },
 				{ "Moderne Symbole in der Symbolleiste", "Ícones modernos na barra de ferramentas" },
 				{ "Version in der Statusleiste", "Versão na barra de status" },
@@ -107,7 +107,7 @@ namespace FluentTheme
 				{ "Kopiert · Zwischenablage wird nach {0} s geleert", "Copiado · a área de transferência será limpa em {0} s" },
 				{ "Kopiert · wird nach {0} s geleert", "Copiado · limpo em {0} s" },
 				{ "Kopiert", "Copiado" },
-				{ "Detailansicht konnte nicht gezeichnet werden (Extras › Fluent-Design › Fehlerbericht kopieren).", "Não foi possível obter os detalhes da entrada (Ferramentas › Fluent Design › Copiar relatório de erro)." },
+				{ "Detailansicht konnte nicht gezeichnet werden (Extras › Fluent-Design › Fehlerbericht kopieren).", "Não foi possível exibir os detalhes da entrada (Ferramentas › Fluent Design › Copiar relatório de erro)." },
 				{ "{0} Einträge ausgewählt", "{0} entradas selecionadas" },
 				{ "Kein Eintrag ausgewählt", "Nenhuma entrada selecionada" },
 				{ "Alle Einträge mit dem Tag „{0}“ anzeigen", "Exibir todos os itens com a tag \"{0}\"" },
@@ -156,7 +156,7 @@ namespace FluentTheme
 				{ "Ziehen: Breite ändern · Doppelklick: gleich breit", "Arrastar: alterar largura · Duplo clique: larguras iguais" },
 
 				// Anhang speichern
-				{ "Anhang speichern", "Salvar anexos" },
+				{ "Anhang speichern", "Salvar anexo" },
 				{ "Alle Dateien (*.*)|*.*", "Todos os arquivos (*.*)|*.*" },
 				{ "Der Anhang konnte nicht gespeichert werden. Bitte prüfen, ob der Ordner beschreibbar ist und die Datei nicht gerade geöffnet ist.", "Não foi possível salvar o anexo. Verifique se a pasta permite gravação e se o arquivo não está aberto." },
 

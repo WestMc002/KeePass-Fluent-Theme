@@ -799,11 +799,10 @@ namespace FluentTheme
 			foreach(TabPage tp in m_tabs.TabPages) tp.BackColor = m_p.Bg;
 			if(m_tabPainter == null) m_tabPainter = new TabStripPainter(m_tabs);
 			m_tabPainter.Update(m_p, m_s, m_tabFont, m_tabFontSel);
-			if(m_tabs.TabCount > 0)
-			{
-				int h = m_tabs.GetTabRect(0).Bottom + D(3);
-				if(m_tabs.Height < h) m_tabs.Height = h;
-			}
+			// Höhe der Leiste: Schrift mit etwas Luft darüber und darunter. KeePass bemisst sie für seine
+			// kleinere Schrift, der Name wirkte sonst eingequetscht.
+			int h = 2 + D(3) + m_tabFontSel.Height + 2 * D(2) + D(3);
+			if(m_tabs.Height != h) m_tabs.Height = h;
 			m_tabs.Invalidate();
 		}
 
